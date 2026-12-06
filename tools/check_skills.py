@@ -47,6 +47,12 @@ def check(skill: Path) -> list[str]:
         errors.append(f"{skill.name}: description must be 80-1024 characters (is {len(desc)})")
     if "Use when" not in desc:
         errors.append(f"{skill.name}: description must say when to use it ('Use when ...')")
+    ui = skill / "agents" / "openai.yaml"
+    if ui.is_file():
+        m = re.search(r'^\s*short_description:\s*"([^"]*)"', ui.read_text(encoding="utf-8"), re.M)
+        if not m or not 25 <= len(m.group(1)) <= 64:
+            errors.append(f"{skill.name}: agents/openai.yaml short_description must be 25-64 characters "
+                          f"(Codex limit; is {len(m.group(1)) if m else 'missing'})")
     if len(text.splitlines()) > 500:
         errors.append(f"{skill.name}: SKILL.md over 500 lines; move detail to references/")
     for link in re.findall(r"\]\(((?!https?://|#)[^)]+)\)", text):

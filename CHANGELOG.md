@@ -5,6 +5,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Codex: every skill's `agents/openai.yaml` `short_description` now fits Codex's 25-64 character limit,
+  and `tools/check_skills.py` enforces it.
+
 ## [0.1.1] - 2026-12-05
 
 ### Fixed
