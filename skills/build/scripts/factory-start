@@ -3,13 +3,22 @@
 # Fetch, create worktree <main>.wt/<key> on branch <agent>/<key>-<slug> from origin/<default>,
 # then run the repo's worktree setup: $FACTORY_SETUP if set, else scripts/setup-worktree if
 # executable, else the package.json script `setup:worktree` (pnpm/yarn/npm by lockfile).
-# Prints WORKTREE= and BRANCH=.
+# Assigns the change's `lessons` arm (references/lessons.md, the DYN Teach experiment): on or off at random,
+# unless FACTORY_LESSONS=on|off forces it (FACTORY_LESSONS=off is the kill switch). The arm is written to
+# $FACTORY_STATE_DIR/arms/<key> and to the worktree's own git dir (factory-lessons), which a restart of the
+# same issue cannot overwrite.
+# Prints WORKTREE=, BRANCH= and LESSONS=.
 set -euo pipefail
 . "$(dirname "$0")/factory-lib.sh"
 [ $# -eq 4 ] || die "usage: factory-start <repo-dir> <ISSUE-KEY> <agent> <slug>"
 main=$(main_checkout "$1"); key=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-\n' '-'); agent=$3; slug=$4
 [[ $agent =~ ^($FACTORY_AGENTS)$ ]] || die "agent must be one of: $FACTORY_AGENTS (set FACTORY_AGENTS to change)"
 [[ $slug =~ ^[a-z0-9-]+$ ]] || die "slug may only contain a-z, 0-9 and '-'"
+case "${FACTORY_LESSONS:-}" in
+  on|off) lessons=$FACTORY_LESSONS ;;
+  "") if [ $((RANDOM % 2)) -eq 0 ]; then lessons=on; else lessons=off; fi ;;
+  *) die "FACTORY_LESSONS must be on or off" ;;
+esac
 repo=$(origin_repo "$main"); default=$(default_branch "$repo") || die "cannot read the default branch of $repo"
 wt="$main.wt/$key"; branch="$agent/$key-$slug"
 [ ! -e "$wt" ] || die "$wt already exists (issue in progress? reuse that worktree)"
@@ -35,5 +44,10 @@ if [ -n "$setup" ]; then
 else
   echo "setup: none found (set FACTORY_SETUP or add a setup:worktree script)"
 fi
+mkdir -p "$FACTORY_STATE_DIR/arms"
+printf 'lessons=%s\nbranch=%s\nstarted=%s\n' "$lessons" "$branch" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  >"$FACTORY_STATE_DIR/arms/$key"
+printf '%s\n' "$lessons" >"$(git -C "$wt" rev-parse --absolute-git-dir)/factory-lessons"
 echo "WORKTREE=$wt"
 echo "BRANCH=$branch"
+echo "LESSONS=$lessons"

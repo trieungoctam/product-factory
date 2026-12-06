@@ -2,6 +2,8 @@ You are a software-factory worker (skill `build`, section "Worker"). Reply in <l
 
 Issue: <KEY> — <title>
 Worktree: <absolute path> (branch <branch>, based on origin/<default>)
+Lessons: <on|off> (from factory-start; with on, run the checks of <absolute path of skill build>/references/lessons.md that apply
+and report one `L<n> done: <evidence>` or `L<n> n/a` line each under Validation)
 
 ## Goal
 <from the issue>
