@@ -105,6 +105,12 @@ class FactoryReviews(unittest.TestCase):
         r = sh(str(SCRIPTS / "factory-reviews"), "1", "--runs", str(self.runs), "--now", NOW)
         self.assertIn("| ENG-9 | on | 1 | BLOCK | 3 |", r.stdout)
 
+    def test_findings_on_files_without_extension(self):
+        answer = ("BLOCK\n\nDockerfile:7 — runs as root — add USER\n"
+                  "skills/build/scripts/factory-start:18-20 — race — lock\nnot: a finding — prose\n")
+        self.run_dir("20261206-100000", "Factory: key=ENG-8 round=1 lessons=off\n", answer)
+        self.assertEqual(self.report("1")[0]["findings"], 2)
+
     def test_since_counts_from_the_launch_date(self):
         self.run_dir("20261206-100000", "Factory: key=ENG-1 round=1 lessons=off\n", "PASS")
         self.run_dir("20261207-100000", "Factory: key=ENG-2 round=1 lessons=on\n", "PASS")

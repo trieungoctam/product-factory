@@ -31,7 +31,8 @@ from pathlib import Path
 RUN_DIR = re.compile(r"^(\d{8}-\d{6})-\d+-(.+?)-(read|edit|work)-(.+)$")
 MARKER = re.compile(r"^Factory:\s*key=(\S+)\s+round=(\d+)\s+lessons=(on|off)\b", re.M)
 VERDICT = re.compile(r"^\W*(PASS|BLOCK)\b")
-ITEM = re.compile(r"^\s*(?:(?:[-*]|\d+[.)])\s+\S|`?[\w./-]+\.\w+(?::\d+)?`?\s+[\u2014\u2013-]\s)")
+# A list item, or a `file:line \u2014 problem \u2014 fix` line (the path may have no extension: Dockerfile:7).
+ITEM = re.compile(r"^\s*(?:(?:[-*]|\d+[.)])\s+\S|`?[\w./-]+(?:\.\w+)?:\d+(?:-\d+)?`?\s+[\u2014\u2013-]\s)")
 CLASSES = [  # first match wins; order matters (a contrast finding often mentions "text")
     ("motion", r"animat|motion|keyframe|typing effect"),
     ("display", r"contrast|overflow|too small|tiny|truncat|render|legend|label|mobile|dark|light mode|layout|"
