@@ -107,7 +107,9 @@ class FactoryReviews(unittest.TestCase):
 
     def test_findings_on_files_without_extension(self):
         answer = ("BLOCK\n\nDockerfile:7 — runs as root — add USER\n"
-                  "skills/build/scripts/factory-start:18-20 — race — lock\nnot: a finding — prose\n")
+                  "skills/build/scripts/factory-start:18-20 — race — lock\nnot: a finding — prose\n"
+                  "16:9 — screenshot aspect ratio\n12:30 — validation finished\n"
+                  "Dockerfile:7 — only one separator\n")
         self.run_dir("20261206-100000", "Factory: key=ENG-8 round=1 lessons=off\n", answer)
         self.assertEqual(self.report("1")[0]["findings"], 2)
 
@@ -195,6 +197,13 @@ class LessonsArm(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("FACTORY_LESSONS must be on or off", r.stderr)
         self.assertFalse((Path(f"{self.main}.wt") / "eng-3").exists())
+
+    def test_start_is_recorded_even_when_setup_fails(self):
+        env = dict(self.env, FACTORY_SETUP="false", FACTORY_LESSONS="on")
+        r = sh(str(SCRIPTS / "factory-start"), str(self.main), "ENG-4", "claude", "fix", env=env, check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("setup failed", r.stderr)
+        self.assertIn("lessons=on\nbranch=claude/eng-4-fix\n", (self.state / "arms" / "eng-4").read_text())
 
     def test_random_assignment_uses_both_arms(self):
         arms = set()

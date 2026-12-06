@@ -125,7 +125,8 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    lesson in this skill's `references/lessons.md` (12 at most), with the finding as its source. When the
    change is in this pack's repo and the file is in its write scope, in this PR; otherwise in a separate PR to
    the pack, linked to the finding. Write `Lessons added: L<n> from <finding>` in that PR's body.
-   A false positive (the source backs the claim) is a prompt fix, never a lesson.
+   A false positive (the source backs the claim) is a prompt fix, never a lesson: the same route (this PR
+   when the template is in scope, else a linked PR to the pack), with `Prompt fix: <what> from <finding>`.
 6. **Hand to the human.** Wait for CI (`gh pr checks <n> --watch`). Red because of the PR: back to the
    worker. Red before the PR: prove it (same failure on the default branch), open a separate issue, note it
    in the PR. With full Proof of work: `gh pr ready <n>`, move to In Review, update the workpad, comment a
@@ -141,7 +142,8 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    `Lessons:` line and the review's `Factory:` marker (round 1); review verdict = agent-run's run logs;
    pre-review done = the Pre-review block; lesson added = a `Lessons added: L<n> from <finding>` line in the
    PR body of the change that captured it. Count from the experiment's launch:
-   `$F/factory-reviews --since <date>`.
+   `$F/factory-reviews --since <date>`. The launch date is the day after the lessons build merges, so the build's
+   own reviews (which carry `lessons=off`) fall before it and are not counted in either arm.
 
 ## Worker
 

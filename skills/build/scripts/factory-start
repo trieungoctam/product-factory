@@ -25,6 +25,11 @@ wt="$main.wt/$key"; branch="$agent/$key-$slug"
 
 git -C "$main" fetch -q origin
 git -C "$main" worktree add -q -b "$branch" "$wt" "origin/$default"
+# Record the start before setup, so a change whose setup fails or stalls is still on record.
+mkdir -p "$FACTORY_STATE_DIR/arms"
+printf 'lessons=%s\nbranch=%s\nstarted=%s\n' "$lessons" "$branch" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  >"$FACTORY_STATE_DIR/arms/$key"
+printf '%s\n' "$lessons" >"$(git -C "$wt" rev-parse --absolute-git-dir)/factory-lessons"
 # A sandboxed worker may not reach pnpm's global store, so pnpm falls back to ./.pnpm-store.
 # Keep it out of git status and commits (repo-local exclude, not committed).
 exclude="$(cd "$main" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/info/exclude"
@@ -44,10 +49,6 @@ if [ -n "$setup" ]; then
 else
   echo "setup: none found (set FACTORY_SETUP or add a setup:worktree script)"
 fi
-mkdir -p "$FACTORY_STATE_DIR/arms"
-printf 'lessons=%s\nbranch=%s\nstarted=%s\n' "$lessons" "$branch" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  >"$FACTORY_STATE_DIR/arms/$key"
-printf '%s\n' "$lessons" >"$(git -C "$wt" rev-parse --absolute-git-dir)/factory-lessons"
 echo "WORKTREE=$wt"
 echo "BRANCH=$branch"
 echo "LESSONS=$lessons"

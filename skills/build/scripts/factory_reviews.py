@@ -31,8 +31,10 @@ from pathlib import Path
 RUN_DIR = re.compile(r"^(\d{8}-\d{6})-\d+-(.+?)-(read|edit|work)-(.+)$")
 MARKER = re.compile(r"^Factory:\s*key=(\S+)\s+round=(\d+)\s+lessons=(on|off)\b", re.M)
 VERDICT = re.compile(r"^\W*(PASS|BLOCK)\b")
-# A list item, or a `file:line \u2014 problem \u2014 fix` line (the path may have no extension: Dockerfile:7).
-ITEM = re.compile(r"^\s*(?:(?:[-*]|\d+[.)])\s+\S|`?[\w./-]+(?:\.\w+)?:\d+(?:-\d+)?`?\s+[\u2014\u2013-]\s)")
+# A list item, or an unbulleted `path:line \u2014 problem \u2014 fix` line: the path has a letter (Dockerfile:7 counts,
+# a time such as 12:30 does not) and the line has both separators.
+ITEM = re.compile(r"^\s*(?:(?:[-*]|\d+[.)])\s+\S"
+                  r"|`?[\w./-]*[A-Za-z][\w./-]*:\d+(?:-\d+)?`?\s+[\u2014\u2013-]\s.*\S\s+[\u2014\u2013-]\s+\S)")
 CLASSES = [  # first match wins; order matters (a contrast finding often mentions "text")
     ("motion", r"animat|motion|keyframe|typing effect"),
     ("display", r"contrast|overflow|too small|tiny|truncat|render|legend|label|mobile|dark|light mode|layout|"
