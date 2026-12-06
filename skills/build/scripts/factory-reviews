@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# factory-reviews [days=7] [--runs DIR] [--json]
+# factory-reviews [days=7] [--since YYYY-MM-DD] [--runs DIR] [--json]
 # First-round cross-model review PASS rate per `lessons` arm, from agent-run's run logs.
 # The work is in factory_reviews.py (standard-library Python); see its docstring.
 set -euo pipefail

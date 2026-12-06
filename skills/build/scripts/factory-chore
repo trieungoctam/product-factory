@@ -52,7 +52,8 @@ if [ "$(jq --arg s "/chore-$CHORE_SLUG-" '[.[] | select(.headRefName | contains(
 fi
 
 key="chore-$CHORE_SLUG-$(date +%Y%m%d%H%M)"
-start=$("$here/factory-start" "$main" "$key" "$writer" "$CHORE_SLUG" 2>&1) || { log "$start"; die "factory-start failed"; }
+# Chores are outside the lessons experiment: arm off, and their review carries no Factory marker.
+start=$(FACTORY_LESSONS=off "$here/factory-start" "$main" "$key" "$writer" "$CHORE_SLUG" 2>&1) || { log "$start"; die "factory-start failed"; }
 wt=$(sed -n 's/^WORKTREE=//p' <<<"$start"); branch=$(sed -n 's/^BRANCH=//p' <<<"$start")
 read -r target count < <(chore_target "$wt"; echo)
 if [ -z "${target:-}" ]; then

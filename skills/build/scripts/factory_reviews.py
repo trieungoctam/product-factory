@@ -1,17 +1,21 @@
 """factory-reviews (implementation of the factory-reviews wrapper)
 
-factory-reviews [days=7] [--runs DIR] [--json]
+factory-reviews [days=7] [--since YYYY-MM-DD] [--runs DIR] [--json]
 
 First-round cross-model review PASS rate, per `lessons` arm, from agent-run's run logs (standard library only).
 
-A review run is an agent-run `read` run whose answer (last.md) starts with PASS or BLOCK, after any headings,
-blank lines or bold. Runs are grouped into changes:
-- by the marker line the review prompt carries (templates/review-prompt.md):
-  `Factory: key=<KEY> round=<n> lessons=<on|off>`;
+A review run is an agent-run `read` run whose answer starts with PASS or BLOCK, after any headings, blank
+lines or bold. The answer is last.md, or stdout.txt for agents other than Codex (as agent-run reads it).
+Runs are grouped into changes, in time order:
+- with the marker line the review prompt carries (templates/review-prompt.md),
+  `Factory: key=<KEY> round=<n> lessons=<on|off>`: a round 1 starts a new change for that key (a reworked
+  issue is a new change), a later round joins the key's latest change. A change whose round 1 is not in the
+  window or not on disk is counted as incomplete and left out of the rate, never as a first-round result.
 - without a marker (runs from before the marker existed): by the run's directory name plus the first sentence
-  of the prompt's "Change" paragraph, in time order. Arm: `unknown`.
-A change passes on the first round when its earliest review says PASS. Findings are the list items of BLOCK
-answers; their class is a rough keyword guess, for spotting a class that keeps coming back.
+  of the prompt's "Change" paragraph. Arm: `unknown`.
+The arm of a change is the arm of its round 1. A change passes on the first round when its round-1 review
+says PASS. Findings are the list items and `file:line — problem — fix` lines of BLOCK answers; their class is
+a rough keyword guess, for spotting a class that keeps coming back.
 
 Runs live in $AGENT_RUN_LOGS, else $XDG_STATE_HOME/agent-run/runs (default ~/.local/state/agent-run/runs).
 """
@@ -27,7 +31,7 @@ from pathlib import Path
 RUN_DIR = re.compile(r"^(\d{8}-\d{6})-\d+-(.+?)-(read|edit|work)-(.+)$")
 MARKER = re.compile(r"^Factory:\s*key=(\S+)\s+round=(\d+)\s+lessons=(on|off)\b", re.M)
 VERDICT = re.compile(r"^\W*(PASS|BLOCK)\b")
-ITEM = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+\S")
+ITEM = re.compile(r"^\s*(?:(?:[-*]|\d+[.)])\s+\S|`?[\w./-]+\.\w+(?::\d+)?`?\s+[\u2014\u2013-]\s)")
 CLASSES = [  # first match wins; order matters (a contrast finding often mentions "text")
     ("motion", r"animat|motion|keyframe|typing effect"),
     ("display", r"contrast|overflow|too small|tiny|truncat|render|legend|label|mobile|dark|light mode|layout|"
@@ -45,6 +49,14 @@ def runs_root(arg):
         return Path(os.environ["AGENT_RUN_LOGS"])
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
     return state / "agent-run" / "runs"
+
+
+def read_answer(d, agent):
+    for name in ("last.md",) if agent == "codex" else ("last.md", "stdout.txt"):
+        f = d / name
+        if f.is_file() and f.stat().st_size > 0:
+            return f.read_text(encoding="utf-8", errors="replace")
+    return ""
 
 
 def verdict(text):
@@ -85,8 +97,7 @@ def load(root, since):
         when = datetime.strptime(m.group(1), "%Y%m%d-%H%M%S")
         if when < since:
             continue
-        last = d / "last.md"
-        answer = last.read_text(encoding="utf-8", errors="replace") if last.is_file() else ""
+        answer = read_answer(d, m.group(2))
         v = verdict(answer)
         if not v:
             continue  # not a review (a question, or no answer)
@@ -95,9 +106,9 @@ def load(root, since):
         mk = MARKER.search(prompt)
         if mk:
             key, rnd, arm = mk.group(1).upper(), int(mk.group(2)), mk.group(3)
-            change = f"key:{key}"
+            change = None  # assigned in summarise, from the rounds in time order
         else:
-            key, rnd, arm = None, None, "unknown"
+            key, rnd, arm = None, 1, "unknown"
             change = f"legacy:{m.group(4)}:{legacy_change(prompt)}"
         items = findings(answer) if v == "BLOCK" else []
         reviews.append({"run": d.name, "when": when.isoformat(), "reviewer": m.group(2), "verdict": v,
@@ -116,26 +127,33 @@ def wilson(k, n, z=1.96):
 
 
 def summarise(reviews):
-    changes = {}
-    for r in sorted(reviews, key=lambda r: (r["round"] or 0, r["when"])):
-        c = changes.setdefault(r["change"], {"change": r["change"], "key": r["key"], "arm": r["arm"],
-                                             "reviews": []})
+    changes, latest, count = {}, {}, {}
+    for r in sorted(reviews, key=lambda r: r["when"]):
+        if r["change"] is None:  # marker run
+            k = r["key"]
+            if r["round"] == 1 or k not in latest:
+                count[k] = count.get(k, 0) + 1
+                latest[k] = f"key:{k}#{count[k]}"
+            r["change"] = latest[k]
+        c = changes.setdefault(r["change"], {"change": r["change"], "key": r["key"], "reviews": []})
         c["reviews"].append(r)
     out = []
     for c in changes.values():
         first = c["reviews"][0]
+        complete = first["round"] == 1
         classes = {}
         for r in c["reviews"]:
             for f in r["findings"]:
                 classes[f] = classes.get(f, 0) + 1
-        out.append({**{k: c[k] for k in ("change", "key", "arm")}, "rounds": len(c["reviews"]),
-                    "first_round": first["verdict"], "first_run": first["run"],
-                    "findings": sum(classes.values()), "classes": classes})
+        out.append({"change": c["change"], "key": c["key"], "arm": first["arm"] if complete else "incomplete",
+                    "rounds": len(c["reviews"]), "first_round": first["verdict"] if complete else None,
+                    "first_run": first["run"], "findings": sum(classes.values()), "classes": classes})
     return sorted(out, key=lambda c: c["first_run"])
 
 
-def table(changes, days):
-    lines = [f"factory-reviews: last {days} days, {len(changes)} reviewed changes", "",
+def table(changes, window):
+    lines = [f"factory-reviews: {window}, {len(changes)} reviewed changes "
+             "(arm unknown = no Factory marker: chores and older runs)", "",
              "| arm | changes | first-round PASS | rate | 95% CI (Wilson) | findings/change |",
              "|---|---|---|---|---|---|"]
     for arm in ("on", "off", "unknown"):
@@ -153,24 +171,33 @@ def table(changes, days):
     if totals:
         lines += ["", "Findings by class (keyword guess): "
                   + ", ".join(f"{k} {v}" for k, v in sorted(totals.items(), key=lambda kv: -kv[1]))]
-    lines += ["", "| change | arm | rounds | first round | findings |", "|---|---|---|---|---|"]
+    incomplete = sum(c["arm"] == "incomplete" for c in changes)
+    if incomplete:
+        lines += ["", f"Left out of the rate: {incomplete} change(s) whose round 1 is outside the window or missing."]
+    lines += ["", "| change | arm | rounds | first round | findings | classes |", "|---|---|---|---|---|---|"]
     for c in changes:
         name = c["key"] or c["change"].split(":", 2)[1]
-        lines.append(f"| {name} | {c['arm']} | {c['rounds']} | {c['first_round']} | {c['findings']} |")
+        classes = ", ".join(f"{k} {v}" for k, v in sorted(c["classes"].items(), key=lambda kv: -kv[1]))
+        lines.append(f"| {name} | {c['arm']} | {c['rounds']} | {c['first_round'] or '—'} | {c['findings']} "
+                     f"| {classes or '—'} |")
     return "\n".join(lines)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[2])
     ap.add_argument("days", nargs="?", type=int, default=7)
+    ap.add_argument("--since", help="count runs from this date (the experiment's launch) instead of days")
     ap.add_argument("--runs", help="agent-run runs directory")
     ap.add_argument("--json", action="store_true", help="print the changes as JSON")
     ap.add_argument("--now", help=argparse.SUPPRESS)  # tests: fixed clock, YYYYMMDD-HHMMSS
     a = ap.parse_args(argv)
     now = datetime.strptime(a.now, "%Y%m%d-%H%M%S") if a.now else datetime.now()
     since = (now - timedelta(days=a.days)).replace(hour=0, minute=0, second=0, microsecond=0)
+    if a.since:
+        since = datetime.strptime(a.since, "%Y-%m-%d")
     changes = summarise(load(runs_root(a.runs), since))
-    print(json.dumps(changes, indent=2) if a.json else table(changes, a.days))
+    window = f"since {a.since}" if a.since else f"last {a.days} days"
+    print(json.dumps(changes, indent=2) if a.json else table(changes, window))
     return 0
 
 

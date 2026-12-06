@@ -14,6 +14,7 @@ Lessons: <on|off>  <!-- the arm factory-start printed; with off, write only this
 <!-- with on: one line per lesson of references/lessons.md, before the first review -->
 - L<n> done: <evidence> | L<n> n/a
 - Time: <minutes spent on this block>
+Lessons added: <L<n> from <finding>, when the capture step added one; else omit>
 
 ## Risk and rollback
 - Risk: <...>

@@ -105,7 +105,8 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    healthy agent only when a failed run left the worktree unchanged. Run issues in parallel only when their write scopes do not overlap.
 4. **Check the worker.** Do not trust its report: read `git -C <wt> status` and `git -C <wt> diff`, rerun
    every Validation command. Gaps go back to the worker (one round each). **Pre-review**: the PR body says
-   `Lessons: <arm>`. With `on`, walk `references/lessons.md` before the first review: run the check of every
+   `Lessons: <arm>` (also in `<wt git dir>/factory-lessons`). With `on`, walk this skill's
+   `references/lessons.md` (absolute path in the worker prompt) before the first review: run the check of every
    lesson that applies and write one line per lesson (`L<n> done: <evidence>` or `L<n> n/a`) and the minutes
    it took. With `off`, skip it: that is the control arm, so do not use the lessons there either. When it
    passes, write the PR body from `templates/pr.md` to a file outside the repo, then:
@@ -120,7 +121,8 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    counts, and its Sources block holds every source **verbatim**, never a summary.
    `BLOCK` → back to the worker (max 2 rounds). `PASS` → step 6.
    **Capture**: check each BLOCK finding. Confirmed, in a class no lesson covers: add or merge a one-line
-   lesson in `references/lessons.md` (12 at most), with the finding as its source, in this PR or the next.
+   lesson in `references/lessons.md` (12 at most), with the finding as its source, in this PR or the next,
+   and write `Lessons added: L<n> from <finding>` in that PR's body.
    A false positive (the source backs the claim) is a prompt fix, never a lesson.
 6. **Hand to the human.** Wait for CI (`gh pr checks <n> --watch`). Red because of the PR: back to the
    worker. Red before the PR: prove it (same failure on the default branch), open a separate issue, note it
@@ -132,9 +134,11 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    fix issue with top priority. Clean up with `$F/factory-done <wt>`.
 8. **Learn from failures.** The same worker mistake twice: propose a harness fix (lint, test, `AGENTS.md`,
    this skill, a lesson), not only a better prompt. `$F/factory-reviews 14` shows first-round PASS per arm.
-   Where the experiment's events come from: change started = `$FACTORY_STATE_DIR/arms/<key>`; review verdict
-   = agent-run's run logs; pre-review done = the PR body's Pre-review block; lesson added = git history of
-   `references/lessons.md`.
+   Where the experiment's events come from, all in the PR body or agent-run's run logs: change started = the
+   PR body's `Lessons:` line and the review's `Factory:` marker (round 1); review verdict = the run logs;
+   pre-review done = the Pre-review block; lesson added = a `Lessons added: L<n> from <finding>` line in the
+   PR body of the change that captured it. Count from the experiment's launch:
+   `$F/factory-reviews --since <date>`.
 
 ## Worker
 

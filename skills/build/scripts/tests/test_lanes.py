@@ -154,6 +154,9 @@ class Lanes(unittest.TestCase):
         self.assertFalse(prs[0]["isDraft"])
         self.assertTrue(any("FAMILY: anthropic" in line for line in r.stdout.splitlines()),
                         "the reviewer must come from a different model family than the writer")
+        arms = list((self.state / "arms").iterdir())
+        self.assertEqual([f.read_text().splitlines()[0] for f in arms], ["lessons=off"],
+                         "chores stay outside the lessons experiment")
 
     def review_prompt(self, extra=None):
         log = Path(self.tmp.name) / "review-prompt.txt"

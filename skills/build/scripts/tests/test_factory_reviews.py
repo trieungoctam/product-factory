@@ -73,6 +73,45 @@ class FactoryReviews(unittest.TestCase):
         self.assertEqual(changes["ENG-3"]["classes"], {"display": 1})
         self.assertEqual(changes["ENG-1"]["classes"], {"code": 1})
 
+    def test_reworked_issue_is_a_new_change_and_missing_round_one_is_left_out(self):
+        m = "Factory: key=ENG-1 round={r} lessons={a}\n"
+        self.run_dir("20261101-100000", m.format(r=1, a="on"), "BLOCK\n- a")      # before the window
+        self.run_dir("20261206-090000", m.format(r=2, a="on"), "PASS")            # its round 2, in the window
+        self.run_dir("20261206-100000", m.format(r=1, a="off"), "PASS", wt="eng-1")  # rework: new change
+        self.run_dir("20261206-110000", m.format(r=1, a="on"), "BLOCK\n- b", wt="eng-1")  # rework again
+        self.run_dir("20261206-120000", m.format(r=2, a="on"), "PASS", wt="eng-1")
+        changes = self.report("1")
+        self.assertEqual([(c["arm"], c["first_round"], c["rounds"]) for c in changes],
+                         [("incomplete", None, 1), ("off", "PASS", 1), ("on", "BLOCK", 2)])
+        r = sh(str(SCRIPTS / "factory-reviews"), "1", "--runs", str(self.runs), "--now", NOW)
+        self.assertIn("Left out of the rate: 1 change(s)", r.stdout)
+        self.assertNotIn("| incomplete |", r.stdout.split("Left out")[0])
+
+    def test_reads_stdout_for_agents_other_than_codex(self):
+        d = self.run_dir("20261206-100000", "Change: a.", None, agent="claude")
+        (d / "stdout.txt").write_text("## Review\nPASS\n")
+        c = self.run_dir("20261206-110000", "Change: b.", None, agent="codex")
+        (c / "stdout.txt").write_text('{"type":"thread.started"}\nPASS\n')  # Codex events, not an answer
+        self.assertEqual([(x["first_run"].split("-")[3], x["first_round"]) for x in self.report("1")],
+                         [("claude", "PASS")])
+
+    def test_findings_without_bullets_and_classes_per_change(self):
+        answer = ("BLOCK\n\n`app.py:3` — fails on empty input — guard it\n"
+                  "README.md:10 – contrast 2.1:1 — darken\n- a bullet about the source claim\nPlain prose.\n")
+        self.run_dir("20261206-100000", "Factory: key=ENG-9 round=1 lessons=on\n", answer)
+        c = self.report("1")[0]
+        self.assertEqual(c["findings"], 3)
+        self.assertEqual(c["classes"], {"code": 1, "display": 1, "claims": 1})
+        r = sh(str(SCRIPTS / "factory-reviews"), "1", "--runs", str(self.runs), "--now", NOW)
+        self.assertIn("| ENG-9 | on | 1 | BLOCK | 3 |", r.stdout)
+
+    def test_since_counts_from_the_launch_date(self):
+        self.run_dir("20261206-100000", "Factory: key=ENG-1 round=1 lessons=off\n", "PASS")
+        self.run_dir("20261207-100000", "Factory: key=ENG-2 round=1 lessons=on\n", "PASS")
+        r = sh(str(SCRIPTS / "factory-reviews"), "--since", "2026-12-07", "--runs", str(self.runs),
+               "--now", "20261208-000000", "--json")
+        self.assertEqual([c["key"] for c in json.loads(r.stdout)], ["ENG-2"])
+
     def test_legacy_runs_group_by_worktree_and_change_sentence(self):
         a = "You review.\n\nChange: redesign of the README. Acceptance: 1. renders.\n"
         b = "You review.\n\nChange: a new banner. Acceptance: 1. renders.\n"
@@ -140,6 +179,10 @@ class LessonsArm(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn(f"LESSONS={arm}", r.stdout)
             self.assertIn(f"lessons={arm}\n", (self.state / "arms" / key.lower()).read_text())
+            wt = sh("git", "-C", str(self.main), "worktree", "list", "--porcelain").stdout
+            path = [l.split(" ", 1)[1] for l in wt.splitlines() if l.endswith(key.lower())][0]
+            gitdir = sh("git", "-C", path, "rev-parse", "--absolute-git-dir").stdout.strip()
+            self.assertEqual(Path(gitdir, "factory-lessons").read_text(), f"{arm}\n")
 
     def test_bad_value_refused_before_any_worktree(self):
         r = self.start("ENG-3", "maybe")
