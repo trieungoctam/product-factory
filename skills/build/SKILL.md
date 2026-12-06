@@ -36,7 +36,7 @@ Below, `$F` is this skill's `scripts/` directory.
 
 | Script | Does |
 |---|---|
-| `factory-start <repo> <KEY> <agent> <slug>` | fetch, worktree `<repo>.wt/<key>` on branch `<agent>/<key>-<slug>` from the default branch, run worktree setup |
+| `factory-start <repo> <KEY> <agent> <slug>` | fetch, worktree `<repo>.wt/<key>` on branch `<agent>/<key>-<slug>` from the default branch, run worktree setup, assign the `lessons` arm |
 | `factory-ship <wt> "<title>" <pr-body.md>` | commit all, block `.env` and tool output, push, open or update a draft PR |
 | `factory-sync <repo>` | default-branch health, update agent PRs that are behind, check summary; exit 1 when red |
 | `factory-done <wt>` | after merge/close: remove worktree and local branch (refuses if PR open or changes left) |
@@ -44,6 +44,7 @@ Below, `$F` is this skill's `scripts/` directory.
 | `factory-tick <repo> [pickup options]` | the hourly job: `factory-sync` always, `factory-pickup` only when `pickup.enabled` exists |
 | `factory-chore <repo> <chore>` | chore lane: one machine-verified change per run (a `chores/<name>.sh` contract), reviewed by another model family, shipped as a PR |
 | `factory-stats <repo> [days]` | factory numbers from GitHub: PRs per agent, hours to merge, rework, queue sizes |
+| `factory-reviews [days]` | first-round cross-model review PASS rate per `lessons` arm (Wilson 95% CI), findings per change, from agent-run's logs |
 | `agent-run <agent\|auto> <read\|edit\|work> <dir>` | run any installed agent CLI headless (from skill `handoff`) |
 
 ## With Linear (skill `linear`)
@@ -92,18 +93,22 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
 3. **Dispatch (Ready).** Never work in the main checkout; the human may have work in progress there.
    ```bash
    writer=$($F/agent-run --pick work)              # or the agent the issue asks for
-   $F/factory-start <repo> ENG-123 "$writer" <slug> # prints WORKTREE= and BRANCH=
+   $F/factory-start <repo> ENG-123 "$writer" <slug> # prints WORKTREE=, BRANCH= and LESSONS=
    ```
    Move to In Progress. Write the prompt from `templates/worker-prompt.md` (issue, plan, Acceptance,
-   Validation, write scope) and run the worker headless, in the background:
+   Validation, write scope, and with `LESSONS=on` the Pre-review step below) and run the worker headless, in
+   the background:
    ```bash
    $F/agent-run <writer> work <wt> --effort medium < prompt.md
    ```
    It prints the report, `AGENT:` and `LOG:`; record them in the workpad. `auto` falls back to the next
    healthy agent only when a failed run left the worktree unchanged. Run issues in parallel only when their write scopes do not overlap.
 4. **Check the worker.** Do not trust its report: read `git -C <wt> status` and `git -C <wt> diff`, rerun
-   every Validation command. Gaps go back to the worker (one round each). When it passes, write the PR body
-   from `templates/pr.md` to a file outside the repo, then:
+   every Validation command. Gaps go back to the worker (one round each). **Pre-review**: the PR body says
+   `Lessons: <arm>`. With `on`, walk `references/lessons.md` before the first review: run the check of every
+   lesson that applies and write one line per lesson (`L<n> done: <evidence>` or `L<n> n/a`) and the minutes
+   it took. With `off`, skip it: that is the control arm, so do not use the lessons there either. When it
+   passes, write the PR body from `templates/pr.md` to a file outside the repo, then:
    ```bash
    $F/factory-ship <wt> "<type>(<scope>): <summary> (ENG-123)" <pr-body.md>
    ```
@@ -111,7 +116,12 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
 5. **Cross-review** (move to Review). A different agent reviews, read-only:
    `$F/agent-run auto read <wt> --effort high --writer <writer> < review.md`, prompt from
    `templates/review-prompt.md`. The reviewer gets the issue and the diff, never the writer's self-assessment.
+   Both arms: the prompt starts with the `Factory: key=… round=… lessons=…` line that `factory-reviews`
+   counts, and its Sources block holds every source **verbatim**, never a summary.
    `BLOCK` → back to the worker (max 2 rounds). `PASS` → step 6.
+   **Capture**: check each BLOCK finding. Confirmed, in a class no lesson covers: add or merge a one-line
+   lesson in `references/lessons.md` (12 at most), with the finding as its source, in this PR or the next.
+   A false positive (the source backs the claim) is a prompt fix, never a lesson.
 6. **Hand to the human.** Wait for CI (`gh pr checks <n> --watch`). Red because of the PR: back to the
    worker. Red before the PR: prove it (same failure on the default branch), open a separate issue, note it
    in the PR. With full Proof of work: `gh pr ready <n>`, move to In Review, update the workpad, comment a
@@ -121,7 +131,10 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    and merge the next only when it is green on the new base. Default branch red: stop dispatching, open a
    fix issue with top priority. Clean up with `$F/factory-done <wt>`.
 8. **Learn from failures.** The same worker mistake twice: propose a harness fix (lint, test, `AGENTS.md`,
-   this skill), not only a better prompt.
+   this skill, a lesson), not only a better prompt. `$F/factory-reviews 14` shows first-round PASS per arm.
+   Where the experiment's events come from: change started = `$FACTORY_STATE_DIR/arms/<key>`; review verdict
+   = agent-run's run logs; pre-review done = the PR body's Pre-review block; lesson added = git history of
+   `references/lessons.md`.
 
 ## Worker
 
@@ -130,6 +143,8 @@ You get one issue in its own worktree. The prompt has Acceptance, Validation and
 2. Reproduce the problem or record current behaviour before changing anything; note command and result.
 3. Follow the plan. Note every deviation and why.
 4. Run **every** Validation command; fix until green. Never delete or loosen a test to get green.
+   With `lessons=on` in the prompt, also run the checks of `references/lessons.md` that apply and put the
+   `L<n> done/n/a` lines in the report.
 5. **Do not commit, push or open a PR.** Leave changes uncommitted; the foreman ships them.
 6. The final message is the report, with exactly these sections: Result, Files changed, Validation
    (command → short result), Proposed commit title (Conventional Commits with the issue key), Deviations

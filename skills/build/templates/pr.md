@@ -9,6 +9,12 @@ Fixes <KEY>  <!-- a closing word plus the key lets Linear or GitHub close the is
 |---|---|---|
 | <name> | `<cmd>` | <pass / key output> |
 
+## Pre-review
+Lessons: <on|off>  <!-- the arm factory-start printed; with off, write only this line -->
+<!-- with on: one line per lesson of references/lessons.md, before the first review -->
+- L<n> done: <evidence> | L<n> n/a
+- Time: <minutes spent on this block>
+
 ## Risk and rollback
 - Risk: <...>
 - Rollback: revert this PR<, plus ...>

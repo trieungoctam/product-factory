@@ -5,6 +5,19 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `build`: `references/lessons.md`, ten lessons from confirmed cross-model review findings. With the change's
+  `lessons` arm on, the writer runs their checks before the first review and records them in the PR body's
+  Pre-review block; the foreman turns a confirmed finding in a new class into a lesson.
+- `build`: `factory-start` assigns the `lessons` arm at random and prints `LESSONS=`; `FACTORY_LESSONS=on|off`
+  forces it (`off` is the kill switch).
+- `build`: `factory-reviews [days]` reports the first-round review PASS rate per arm with a Wilson 95% interval,
+  and findings per change, from agent-run's run logs.
+
+### Changed
+- `build`: the review prompt carries a `Factory: key=… round=… lessons=…` line and a Sources block with every
+  source verbatim, so claims are checked against the source rather than a summary.
+
 ### Fixed
 - Codex: every skill's `agents/openai.yaml` `short_description` now fits Codex's 25-64 character limit,
   and `tools/check_skills.py` enforces it.
