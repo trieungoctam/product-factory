@@ -31,10 +31,11 @@ from pathlib import Path
 RUN_DIR = re.compile(r"^(\d{8}-\d{6})-\d+-(.+?)-(read|edit|work)-(.+)$")
 MARKER = re.compile(r"^Factory:\s*key=(\S+)\s+round=(\d+)\s+lessons=(on|off)\b", re.M)
 VERDICT = re.compile(r"^\W*(PASS|BLOCK)\b")
-# A list item, or an unbulleted `path:line \u2014 problem \u2014 fix` line: the path has a letter (Dockerfile:7 counts,
-# a time such as 12:30 does not) and the line has both separators.
+# A list item, or an unbulleted `path:line — problem — fix` line: the path has a letter in any script
+# (Dockerfile:7 and 中文.脚本:7 count, a time such as 12:30 does not) and the line has two dash separators
+# (em or en dash; a hyphen is arithmetic or a range, not a separator).
 ITEM = re.compile(r"^\s*(?:(?:[-*]|\d+[.)])\s+\S"
-                  r"|`?[\w./-]*[A-Za-z][\w./-]*:\d+(?:-\d+)?`?\s+[\u2014\u2013-]\s.*\S\s+[\u2014\u2013-]\s+\S)")
+                  r"|`?[^\s:`]*[^\W\d_][^\s:`]*:\d+(?:-\d+)?`?\s+[\u2014\u2013]\s.*\S\s+[\u2014\u2013]\s+\S)")
 CLASSES = [  # first match wins; order matters (a contrast finding often mentions "text")
     ("motion", r"animat|motion|keyframe|typing effect"),
     ("display", r"contrast|overflow|too small|tiny|truncat|render|legend|label|mobile|dark|light mode|layout|"

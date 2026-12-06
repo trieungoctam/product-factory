@@ -47,8 +47,9 @@ From: 8, 11, 32.
 Applies to: images that a page scales down (a GitHub README column is about 830 px wide; a phone about
 360 px), labels near other elements.
 Check: render at the display width; text stays ≥ about 12 px after scaling, nothing touches or overflows its
-box. Measure the widest string against its box: in the generator (font size × characters × about 0.6 for a
-sans-serif) or on the render (bounding box of non-background pixels).
+box. Measure the widest string against its box with real glyph widths: the bounding box of non-background
+pixels in the render, or the font's metrics (for example Pillow's `ImageFont.getbbox`). A character-count
+estimate is not proof: wide glyphs such as W overflow it.
 From: 18, 20, 30, 33.
 
 ## Motion

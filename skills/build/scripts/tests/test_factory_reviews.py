@@ -109,9 +109,11 @@ class FactoryReviews(unittest.TestCase):
         answer = ("BLOCK\n\nDockerfile:7 — runs as root — add USER\n"
                   "skills/build/scripts/factory-start:18-20 — race — lock\nnot: a finding — prose\n"
                   "16:9 — screenshot aspect ratio\n12:30 — validation finished\n"
-                  "Dockerfile:7 — only one separator\n")
+                  "Dockerfile:7 — only one separator\n"
+                  "config:12 — threshold shown as 10 - 6\n"
+                  "中文.脚本:7 — issue — fix\n")
         self.run_dir("20261206-100000", "Factory: key=ENG-8 round=1 lessons=off\n", answer)
-        self.assertEqual(self.report("1")[0]["findings"], 2)
+        self.assertEqual(self.report("1")[0]["findings"], 3)
 
     def test_since_counts_from_the_launch_date(self):
         self.run_dir("20261206-100000", "Factory: key=ENG-1 round=1 lessons=off\n", "PASS")
@@ -186,7 +188,8 @@ class LessonsArm(unittest.TestCase):
             r = self.start(key, arm)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn(f"LESSONS={arm}", r.stdout)
-            self.assertIn(f"lessons={arm}\n", (self.state / "arms" / key.lower()).read_text())
+            self.assertIn(f" lessons={arm} branch=claude/{key.lower()}-fix\n",
+                          (self.state / "arms" / key.lower()).read_text())
             wt = sh("git", "-C", str(self.main), "worktree", "list", "--porcelain").stdout
             path = [l.split(" ", 1)[1] for l in wt.splitlines() if l.endswith(key.lower())][0]
             gitdir = sh("git", "-C", path, "rev-parse", "--absolute-git-dir").stdout.strip()
@@ -203,7 +206,18 @@ class LessonsArm(unittest.TestCase):
         r = sh(str(SCRIPTS / "factory-start"), str(self.main), "ENG-4", "claude", "fix", env=env, check=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("setup failed", r.stderr)
-        self.assertIn("lessons=on\nbranch=claude/eng-4-fix\n", (self.state / "arms" / "eng-4").read_text())
+        self.assertIn(" lessons=on branch=claude/eng-4-fix\n", (self.state / "arms" / "eng-4").read_text())
+
+    def test_retry_of_the_same_issue_keeps_both_start_records(self):
+        env = dict(self.env, FACTORY_SETUP="false", FACTORY_LESSONS="off")
+        sh(str(SCRIPTS / "factory-start"), str(self.main), "ENG-5", "claude", "fix", env=env, check=False)
+        sh("git", "-C", str(self.main), "worktree", "remove", "--force", f"{self.main}.wt/eng-5", env=self.env)
+        sh("git", "-C", str(self.main), "branch", "-D", "claude/eng-5-fix", env=self.env)
+        r = self.start("ENG-5", "on")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = (self.state / "arms" / "eng-5").read_text().splitlines()
+        self.assertEqual([line.split(" ", 1)[1] for line in lines],
+                         ["lessons=off branch=claude/eng-5-fix", "lessons=on branch=claude/eng-5-fix"])
 
     def test_random_assignment_uses_both_arms(self):
         arms = set()
