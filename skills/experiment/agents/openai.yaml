@@ -1,3 +1,3 @@
 interface:
   display_name: "Experiment"
-  short_description: "Size, monitor and decide an A/B test with real statistics and human gates"
+  short_description: "Size, monitor and decide A/B tests with real statistics"
