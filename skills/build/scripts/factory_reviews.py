@@ -1,23 +1,32 @@
 """factory-reviews (implementation of the factory-reviews wrapper)
 
-factory-reviews [days=7] [--since YYYY-MM-DD] [--runs DIR] [--json]
+factory-reviews [days=7] [--since YYYY-MM-DD] [--runs DIR] [--state DIR] [--json]
 
 First-round cross-model review PASS rate, per `lessons` arm, from agent-run's run logs (standard library only).
 
 A review run is an agent-run `read` run whose answer starts with PASS or BLOCK, after any headings, blank
 lines or bold. The answer is last.md, or stdout.txt for agents other than Codex (as agent-run reads it).
 Runs are grouped into changes, in time order:
-- with the marker line the review prompt carries (templates/review-prompt.md),
-  `Factory: key=<KEY> round=<n> lessons=<on|off>`: a round 1 starts a new change for that key (a reworked
+- with the marker line the review prompt carries (templates/review-prompt.md), `Factory: key=<KEY> round=<n>`
+  (older prompts also carried `lessons=<on|off>`): a round 1 starts a new change for that key (a reworked
   issue is a new change), a later round joins the key's latest change. A change whose round 1 is not in the
   window or not on disk is counted as incomplete and left out of the rate, never as a first-round result.
 - without a marker (runs from before the marker existed): by the run's directory name plus the first sentence
   of the prompt's "Change" paragraph. Arm: `unknown`.
-The arm of a change is the arm of its round 1. A change passes on the first round when its round-1 review
+The arm of a change comes from the first start record of its key in $FACTORY_STATE_DIR/arms/<key>, written by
+factory-start; the review prompt does not carry it, so the reviewer cannot see it. Without a record, an old
+marker's `lessons=` is used, else the arm is `unknown`. A change passes on the first round when its round-1 review
 says PASS. Findings are the list items and `file:line — problem — fix` lines of BLOCK answers; their class is
 a rough keyword guess, for spotting a class that keeps coming back.
 
+The experiment section (06 Experiment plan of the DYN Teach ticket) counts by intention to treat: every key whose
+first start record falls in the window with a random arm (`forced=no`) is eligible, whether or not it reached
+a review. It passes when the round 1 of its first change says PASS; no round-1 review counts as not PASS.
+Writer time per key is the sum of its `work` runs (worktree named after the key), each from the time in the
+run's name to the last write in its folder.
+
 Runs live in $AGENT_RUN_LOGS, else $XDG_STATE_HOME/agent-run/runs (default ~/.local/state/agent-run/runs).
+Start records live in $FACTORY_STATE_DIR/arms, else $XDG_STATE_HOME/product-factory/arms.
 """
 import argparse
 import json
@@ -29,7 +38,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 RUN_DIR = re.compile(r"^(\d{8}-\d{6})-\d+-(.+?)-(read|edit|work)-(.+)$")
-MARKER = re.compile(r"^Factory:\s*key=(\S+)\s+round=(\d+)\s+lessons=(on|off)\b", re.M)
+MARKER = re.compile(r"^Factory:\s*key=(\S+)\s+round=(\d+)(?:\s+lessons=(on|off))?\b", re.M)
 VERDICT = re.compile(r"^\W*(PASS|BLOCK)\b")
 # A list item, or an unbulleted `path:line — problem — fix` line: the path has a letter in any script
 # (Dockerfile:7 and 中文.脚本:7 count, a time such as 12:30 does not) and the line has two dash separators
@@ -53,6 +62,50 @@ def runs_root(arg):
         return Path(os.environ["AGENT_RUN_LOGS"])
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
     return state / "agent-run" / "runs"
+
+
+def state_root(arg):
+    if arg:
+        return Path(arg)
+    if os.environ.get("FACTORY_STATE_DIR"):
+        return Path(os.environ["FACTORY_STATE_DIR"])
+    return Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "product-factory"
+
+
+def norm_key(key):
+    """factory-start's file name for a key: lower case, anything but a-z, 0-9 and '-' becomes '-'."""
+    return re.sub(r"[^a-z0-9-]", "-", key.lower())
+
+
+def parse_record(line):
+    return dict(tok.split("=", 1) for tok in line.split() if "=" in tok)
+
+
+def load_arms(state):
+    """key -> start records in file order. A file with no `started=` line holding an arm (the first format,
+    one field per line) is read as one record."""
+    arms = {}
+    d = state / "arms"
+    for f in sorted(d.iterdir()) if d.is_dir() else []:
+        if not f.is_file():
+            continue
+        lines = [l for l in f.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+        records = [parse_record(l) for l in lines if "started=" in l and "lessons=" in l]
+        if not records and lines:
+            merged = {}
+            for l in lines:
+                merged.update(parse_record(l))
+            records = [merged]
+        if records:
+            arms[f.name] = records
+    return arms
+
+
+def started_at(record):
+    try:
+        return datetime.strptime(record.get("started", ""), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
 
 
 def read_answer(d, agent):
@@ -92,6 +145,27 @@ def legacy_change(prompt):
     return re.split(r"(?<=[.])\s", " ".join(para.split()), maxsplit=1)[0][:160]
 
 
+def run_minutes(d, when):
+    """Wall time of a run: from the time in its name to the last write in its folder."""
+    last = max((f.stat().st_mtime for f in d.iterdir() if f.is_file()), default=None)
+    if last is None:
+        return 0.0
+    return max(0.0, (datetime.fromtimestamp(last) - when).total_seconds() / 60)
+
+
+def load_work(root, since):
+    """worktree folder name -> minutes of every `work` run from `since` on."""
+    work = {}
+    for d in sorted(root.iterdir()) if root.is_dir() else []:
+        m = RUN_DIR.match(d.name)
+        if not m or m.group(3) != "work":
+            continue
+        when = datetime.strptime(m.group(1), "%Y%m%d-%H%M%S")
+        if when >= since:
+            work[m.group(4)] = work.get(m.group(4), 0.0) + run_minutes(d, when)
+    return work
+
+
 def load(root, since):
     reviews = []
     for d in sorted(root.iterdir()) if root.is_dir() else []:
@@ -109,7 +183,7 @@ def load(root, since):
         prompt = prompt_file.read_text(encoding="utf-8", errors="replace") if prompt_file.is_file() else ""
         mk = MARKER.search(prompt)
         if mk:
-            key, rnd, arm = mk.group(1).upper(), int(mk.group(2)), mk.group(3)
+            key, rnd, arm = mk.group(1).upper(), int(mk.group(2)), mk.group(3) or "unknown"
             change = None  # assigned in summarise, from the rounds in time order
         else:
             key, rnd, arm = None, 1, "unknown"
@@ -130,7 +204,8 @@ def wilson(k, n, z=1.96):
     return (max(0.0, centre - half), min(1.0, centre + half))
 
 
-def summarise(reviews):
+def summarise(reviews, arms=None):
+    arms = arms or {}
     changes, latest, count = {}, {}, {}
     for r in sorted(reviews, key=lambda r: r["when"]):
         if r["change"] is None:  # marker run
@@ -149,10 +224,75 @@ def summarise(reviews):
         for r in c["reviews"]:
             for f in r["findings"]:
                 classes[f] = classes.get(f, 0) + 1
-        out.append({"change": c["change"], "key": c["key"], "arm": first["arm"] if complete else "incomplete",
+        arm = first["arm"]
+        records = arms.get(norm_key(c["key"])) if c["key"] else None
+        if records and records[0].get("lessons") in ("on", "off"):
+            arm = records[0]["lessons"]
+        out.append({"change": c["change"], "key": c["key"], "arm": arm if complete else "incomplete",
                     "rounds": len(c["reviews"]), "first_round": first["verdict"] if complete else None,
                     "first_run": first["run"], "findings": sum(classes.values()), "classes": classes})
     return sorted(out, key=lambda c: c["first_run"])
+
+
+def median(xs):
+    xs = sorted(xs)
+    if not xs:
+        return None
+    mid = len(xs) // 2
+    return xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2
+
+
+def experiment(changes, arms, work, since):
+    """Intention to treat over the keys first started in the window (06 Experiment plan)."""
+    first_change = {}
+    for c in changes:  # in time order: the key's first change decides
+        if c["key"]:
+            first_change.setdefault(norm_key(c["key"]), c)
+    keys, excluded, deviations = [], [], []
+    for key, records in sorted(arms.items()):
+        start = started_at(records[0])
+        if start is None or start < since:
+            continue
+        arm = records[0].get("lessons")
+        if records[0].get("forced") != "no" or arm not in ("on", "off"):
+            excluded.append({"key": key, "why": f"forced={records[0].get('forced', 'missing')}"})
+            continue
+        if any(r.get("lessons") != arm for r in records[1:]):
+            deviations.append({"key": key, "arms": [r.get("lessons") for r in records]})
+        c = first_change.get(key)
+        reached = bool(c and c["first_round"])
+        keys.append({"key": key, "arm": arm, "reached_round1": reached,
+                     "first_round": c["first_round"] if reached else None,
+                     "writer_minutes": round(work.get(key, 0.0), 1)})
+    arms_out = {}
+    for arm in ("on", "off"):
+        group = [k for k in keys if k["arm"] == arm]
+        n, k = len(group), sum(g["first_round"] == "PASS" for g in group)
+        lo, hi = wilson(k, n)
+        minutes = median([g["writer_minutes"] for g in group])
+        arms_out[arm] = {"eligible": n, "reached_round1": sum(g["reached_round1"] for g in group), "pass": k,
+                         "ci95": [round(lo, 4), round(hi, 4)], "writer_minutes_median": minutes}
+    return {"since": since.strftime("%Y-%m-%d"), "arms": arms_out, "keys": keys, "excluded": excluded,
+            "deviations": deviations}
+
+
+def experiment_table(exp):
+    lines = [f"Experiment (intention to treat): keys first started since {exp['since']} with a random arm", "",
+             "| arm | eligible | reached round 1 | first-round PASS | rate | 95% CI (Wilson) | writer min (median) |",
+             "|---|---|---|---|---|---|---|"]
+    for arm, a in exp["arms"].items():
+        n = a["eligible"]
+        rate = f"{100 * a['pass'] / n:.0f}%" if n else "—"
+        ci = f"{100 * a['ci95'][0]:.0f}–{100 * a['ci95'][1]:.0f}%" if n else "—"
+        wm = "—" if a["writer_minutes_median"] is None else f"{a['writer_minutes_median']:.1f}"
+        lines.append(f"| {arm} | {n} | {a['reached_round1']}/{n} | {a['pass']}/{n} | {rate} | {ci} | {wm} |")
+    if exp["deviations"]:
+        lines += ["", "Deviations (a retry with another arm; counted in the first arm): "
+                  + ", ".join(f"{d['key']} {'/'.join(map(str, d['arms']))}" for d in exp["deviations"])]
+    if exp["excluded"]:
+        lines += ["", "Not eligible (forced arm or no forced field): "
+                  + ", ".join(f"{e['key']} ({e['why']})" for e in exp["excluded"])]
+    return "\n".join(lines)
 
 
 def table(changes, window):
@@ -192,6 +332,7 @@ def main(argv=None):
     ap.add_argument("days", nargs="?", type=int, default=7)
     ap.add_argument("--since", help="count runs from this date (the experiment's launch) instead of days")
     ap.add_argument("--runs", help="agent-run runs directory")
+    ap.add_argument("--state", help="factory state directory (holds arms/)")
     ap.add_argument("--json", action="store_true", help="print the changes as JSON")
     ap.add_argument("--now", help=argparse.SUPPRESS)  # tests: fixed clock, YYYYMMDD-HHMMSS
     a = ap.parse_args(argv)
@@ -199,9 +340,14 @@ def main(argv=None):
     since = (now - timedelta(days=a.days)).replace(hour=0, minute=0, second=0, microsecond=0)
     if a.since:
         since = datetime.strptime(a.since, "%Y-%m-%d")
-    changes = summarise(load(runs_root(a.runs), since))
+    root, arms = runs_root(a.runs), load_arms(state_root(a.state))
+    changes = summarise(load(root, since), arms)
+    exp = experiment(changes, arms, load_work(root, since), since)
     window = f"since {a.since}" if a.since else f"last {a.days} days"
-    print(json.dumps(changes, indent=2) if a.json else table(changes, window))
+    if a.json:
+        print(json.dumps({"changes": changes, "experiment": exp}, indent=2))
+    else:
+        print(table(changes, window) + "\n\n" + experiment_table(exp))
     return 0
 
 

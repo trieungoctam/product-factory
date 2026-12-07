@@ -118,11 +118,14 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
 5. **Cross-review** (move to Review). A different agent reviews, read-only:
    `$F/agent-run auto read <wt> --effort high --writer <writer> < review.md`, prompt from
    `templates/review-prompt.md`. The reviewer gets the issue and the diff, never the writer's self-assessment.
-   Both arms: the prompt starts with the `Factory: key=… round=… lessons=…` line that `factory-reviews`
-   counts, and its Sources block holds every source **verbatim**, never a summary.
+   Both arms: the prompt starts with the `Factory: key=… round=…` line that `factory-reviews` counts, and
+   its Sources block holds every source **verbatim**, never a summary. The reviewer is blind to the arm: the
+   prompt never names the arm, the lessons, the Pre-review block or the PR body, and points only to the issue,
+   the Sources and the diff (`factory-reviews` reads the arm from the start record).
    `BLOCK` → back to the worker (max 2 rounds). `PASS` → step 6.
    **Capture**: check each BLOCK finding. Confirmed, in a class no lesson covers: add or merge a one-line
-   lesson in this skill's `references/lessons.md` (12 at most), with the finding as its source. When the
+   lesson in this skill's `references/lessons.md` (12 at most), with the finding as its source. While the
+   lessons experiment runs, `lessons.md` is frozen: add it to `references/lessons-pending.md` instead. When the
    change is in this pack's repo and the file is in its write scope, in this PR; otherwise in a separate PR to
    the pack, linked to the finding. Write `Lessons added: L<n> from <finding>` in that PR's body.
    A false positive (the source backs the claim) is a prompt fix, never a lesson: the same route (this PR
@@ -137,14 +140,17 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    fix issue with top priority. Clean up with `$F/factory-done <wt>`.
 8. **Learn from failures.** The same worker mistake twice: propose a harness fix (lint, test, `AGENTS.md`,
    this skill, a lesson), not only a better prompt. `$F/factory-reviews 14` shows first-round PASS per arm.
-   Where the experiment's events come from: change started = `$FACTORY_STATE_DIR/arms/<key>` (key, arm,
-   branch and start time, written by `factory-start`, kept after the worktree is gone), then the PR body's
-   `Lessons:` line and the review's `Factory:` marker (round 1); review verdict = agent-run's run logs;
+   Where the experiment's events come from: change started = `$FACTORY_STATE_DIR/arms/<key>` (start time,
+   arm, `forced=yes|no` and branch, one line per start, written by `factory-start` and kept after the
+   worktree is gone; a retry keeps the first arm), then the PR body's `Lessons:` line and the review's
+   `Factory:` marker (round 1); review verdict = agent-run's run logs;
    pre-review done = the Pre-review block; lesson added = a `Lessons added: L<n> from <finding>` line in the
    PR body of the change that captured it. Count from the experiment's launch:
-   `$F/factory-reviews --since <date>`. The launch date is the local-time day (agent-run names runs in local
-   time) after the last PR of the lessons build merges (DYN-145: #18), so the build's own reviews, which carry
-   `lessons=off`, are not counted; at launch, check that no build review falls on or after it.
+   `$F/factory-reviews --since <date>`; its experiment section counts by intention to treat (every key first
+   started in the window with a random arm, reviewed or not) and gives writer time per arm. The launch date is
+   the local-time day (agent-run names runs in local time) after the last PR of the lessons build merges
+   (DYN-146), so the build's own changes, started with a forced arm, are not counted; at launch, check that no
+   build review falls on or after it.
 
 ## Worker
 

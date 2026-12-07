@@ -14,9 +14,17 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - `build`: `factory-reviews [days]` reports the first-round review PASS rate per arm with a Wilson 95% interval,
   and findings per change, from agent-run's run logs.
 
+- `build`: `factory-reviews` has an experiment section counted by intention to treat (every key first started
+  in the window with a random arm, reviewed or not), with the share that reached round 1, first-round PASS and
+  the median writer time per arm, plus retries that drew another arm and keys left out as forced.
+- `build`: `references/lessons-pending.md`, where capture adds lessons while the experiment freezes `lessons.md`.
+
 ### Changed
-- `build`: the review prompt carries a `Factory: key=… round=… lessons=…` line and a Sources block with every
-  source verbatim, so claims are checked against the source rather than a summary.
+- `build`: the review prompt carries a `Factory: key=… round=…` line and a Sources block with every source
+  verbatim, so claims are checked against the source rather than a summary. It never names the change's
+  `lessons` arm: `factory-reviews` reads the arm from the start record, so the reviewer is blind to it.
+- `build`: `factory-start` records `forced=yes|no` with each start, and a retry of an issue keeps the arm of its
+  first start.
 
 ### Fixed
 - Codex: every skill's `agents/openai.yaml` `short_description` now fits Codex's 25-64 character limit,

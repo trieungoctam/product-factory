@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
@@ -26,7 +27,9 @@ def sh(*cmd, env=None, check=True):
 class FactoryReviews(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.runs = Path(self.tmp.name)
+        self.runs = Path(self.tmp.name) / "runs"
+        self.runs.mkdir()
+        self.state = Path(self.tmp.name) / "state"  # empty unless a test writes start records
         self.pid = 100
 
     def tearDown(self):
@@ -41,9 +44,20 @@ class FactoryReviews(unittest.TestCase):
             (d / "last.md").write_text(answer)
         return d
 
+    def cli(self, *args, now=NOW):
+        return sh(str(SCRIPTS / "factory-reviews"), *args, "--runs", str(self.runs), "--state", str(self.state),
+                  "--now", now)
+
+    def full(self, *args, now=NOW):
+        return json.loads(self.cli(*args, "--json", now=now).stdout)
+
     def report(self, *args):
-        r = sh(str(SCRIPTS / "factory-reviews"), *args, "--runs", str(self.runs), "--now", NOW, "--json")
-        return json.loads(r.stdout)
+        return self.full(*args)["changes"]
+
+    def record(self, key, *lines):
+        d = self.state / "arms"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / key).write_text("".join(line + "\n" for line in lines))
 
     def test_verdict_after_heading_and_bold(self):
         self.assertEqual(fr.verdict("# Review\n\n**PASS**\nok"), "PASS")
@@ -83,7 +97,7 @@ class FactoryReviews(unittest.TestCase):
         changes = self.report("1")
         self.assertEqual([(c["arm"], c["first_round"], c["rounds"]) for c in changes],
                          [("incomplete", None, 1), ("off", "PASS", 1), ("on", "BLOCK", 2)])
-        r = sh(str(SCRIPTS / "factory-reviews"), "1", "--runs", str(self.runs), "--now", NOW)
+        r = self.cli("1")
         self.assertIn("Left out of the rate: 1 change(s)", r.stdout)
         self.assertNotIn("| incomplete |", r.stdout.split("Left out")[0])
 
@@ -102,7 +116,7 @@ class FactoryReviews(unittest.TestCase):
         c = self.report("1")[0]
         self.assertEqual(c["findings"], 3)
         self.assertEqual(c["classes"], {"code": 1, "display": 1, "claims": 1})
-        r = sh(str(SCRIPTS / "factory-reviews"), "1", "--runs", str(self.runs), "--now", NOW)
+        r = self.cli("1")
         self.assertIn("| ENG-9 | on | 1 | BLOCK | 3 |", r.stdout)
 
     def test_findings_on_files_without_extension(self):
@@ -118,9 +132,8 @@ class FactoryReviews(unittest.TestCase):
     def test_since_counts_from_the_launch_date(self):
         self.run_dir("20261206-100000", "Factory: key=ENG-1 round=1 lessons=off\n", "PASS")
         self.run_dir("20261207-100000", "Factory: key=ENG-2 round=1 lessons=on\n", "PASS")
-        r = sh(str(SCRIPTS / "factory-reviews"), "--since", "2026-12-07", "--runs", str(self.runs),
-               "--now", "20261208-000000", "--json")
-        self.assertEqual([c["key"] for c in json.loads(r.stdout)], ["ENG-2"])
+        changes = self.full("--since", "2026-12-07", now="20261208-000000")["changes"]
+        self.assertEqual([c["key"] for c in changes], ["ENG-2"])
 
     def test_legacy_runs_group_by_worktree_and_change_sentence(self):
         a = "You review.\n\nChange: redesign of the README. Acceptance: 1. renders.\n"
@@ -144,8 +157,79 @@ class FactoryReviews(unittest.TestCase):
     def test_table_reports_rate_and_interval(self):
         for i in range(7):
             self.run_dir(f"20261206-1{i}0000", f"Change: change {i}.", "PASS" if i == 0 else "BLOCK\n- f")
-        r = sh(str(SCRIPTS / "factory-reviews"), "1", "--runs", str(self.runs), "--now", NOW)
+        r = self.cli("1")
         self.assertIn("| unknown | 7 | 1/7 | 14% | 3–51% | 0.9 |", r.stdout)
+
+    def test_arm_comes_from_the_first_start_record_not_the_prompt(self):
+        self.record("eng-1", "started=2026-12-06T01:00:00Z lessons=on forced=no branch=claude/eng-1-x",
+                    "started=2026-12-06T02:00:00Z lessons=off forced=no branch=claude/eng-1-x")
+        self.record("eng-2", "started=2026-12-06T01:00:00Z lessons=off forced=no branch=claude/eng-2-x")
+        self.run_dir("20261206-100000", "Factory: key=ENG-1 round=1\n", "PASS")
+        self.run_dir("20261206-101000", "Factory: key=ENG-2 round=1 lessons=on\n", "PASS")  # old marker
+        self.run_dir("20261206-102000", "Factory: key=ENG-3 round=1\n", "PASS")  # no record
+        arms = {c["key"]: c["arm"] for c in self.report("1")}
+        self.assertEqual(arms, {"ENG-1": "on", "ENG-2": "off", "ENG-3": "unknown"})
+
+    def test_first_format_record_is_read(self):
+        self.record("eng-1", "lessons=on", "branch=claude/eng-1-x", "started=2026-12-06T01:00:00Z")
+        self.run_dir("20261206-100000", "Factory: key=ENG-1 round=1\n", "PASS")
+        self.assertEqual(self.report("1")[0]["arm"], "on")
+
+    def test_experiment_counts_every_eligible_key_by_intention_to_treat(self):
+        rec = "started=2026-12-07T{h}:00:00Z lessons={a} forced={f} branch=claude/{k}-x"
+        self.record("eng-1", rec.format(h="01", a="on", f="no", k="eng-1"))                # reviewed, PASS
+        self.record("eng-2", rec.format(h="02", a="on", f="no", k="eng-2"))                # never reviewed
+        self.record("eng-3", rec.format(h="03", a="off", f="no", k="eng-3"),
+                    rec.format(h="05", a="on", f="no", k="eng-3"))                         # retry, other arm
+        self.record("eng-4", rec.format(h="04", a="on", f="yes", k="eng-4"))               # forced
+        self.record("eng-5", "started=2026-12-05T01:00:00Z lessons=on forced=no branch=b")  # before launch
+        self.record("eng-6", "started=2026-12-07T06:00:00Z lessons=off branch=b")          # no forced field
+        m = "Factory: key={k} round={r}\n"
+        self.run_dir("20261207-100000", m.format(k="ENG-1", r=1), "PASS")
+        self.run_dir("20261207-110000", m.format(k="ENG-3", r=1), "BLOCK\n- a")
+        self.run_dir("20261207-120000", m.format(k="ENG-3", r=2), "PASS")
+        self.run_dir("20261207-130000", m.format(k="ENG-3", r=1), "PASS")  # rework: a later change
+        self.run_dir("20261207-140000", m.format(k="ENG-4", r=1), "PASS")
+        exp = self.full("--since", "2026-12-07", now="20261208-000000")["experiment"]
+        self.assertEqual({k["key"]: (k["arm"], k["first_round"]) for k in exp["keys"]},
+                         {"eng-1": ("on", "PASS"), "eng-2": ("on", None), "eng-3": ("off", "BLOCK")})
+        self.assertEqual(exp["arms"]["on"]["eligible"], 2)
+        self.assertEqual((exp["arms"]["on"]["reached_round1"], exp["arms"]["on"]["pass"]), (1, 1))
+        self.assertEqual((exp["arms"]["off"]["eligible"], exp["arms"]["off"]["pass"]), (1, 0))
+        self.assertEqual(exp["deviations"], [{"key": "eng-3", "arms": ["off", "on"]}])
+        self.assertEqual([e["key"] for e in exp["excluded"]], ["eng-4", "eng-6"])
+        out = self.cli("--since", "2026-12-07", now="20261208-000000").stdout
+        self.assertIn("| on | 2 | 1/2 | 1/2 | 50% |", out)
+        self.assertIn("Deviations (a retry with another arm; counted in the first arm): eng-3 off/on", out)
+
+    def test_writer_time_sums_work_runs_of_the_key(self):
+        self.record("eng-1", "started=2026-12-07T01:00:00Z lessons=on forced=no branch=b")
+        self.record("eng-2", "started=2026-12-07T01:00:00Z lessons=on forced=no branch=b")
+        self.record("eng-3", "started=2026-12-07T01:00:00Z lessons=off forced=no branch=b")
+
+        def work(when, wt, minutes):
+            d = self.run_dir(when, "do it", None, agent="claude", mode="work", wt=wt)
+            (d / "stdout.txt").write_text("report")
+            t = datetime.strptime(when, "%Y%m%d-%H%M%S").timestamp() + minutes * 60
+            for f in d.iterdir():
+                os.utime(f, (t, t))
+
+        work("20261207-100000", "eng-1", 10)
+        work("20261207-120000", "eng-1", 5)   # a second round of the same worker
+        work("20261207-100000", "eng-2", 30)
+        work("20261207-100000", "eng-3", 12)
+        work("20261207-100000", "other", 99)  # not a key of the experiment
+        exp = self.full("--since", "2026-12-07", now="20261208-000000")["experiment"]
+        self.assertEqual({k["key"]: k["writer_minutes"] for k in exp["keys"]},
+                         {"eng-1": 15.0, "eng-2": 30.0, "eng-3": 12.0})
+        self.assertEqual(exp["arms"]["on"]["writer_minutes_median"], 22.5)
+        self.assertEqual(exp["arms"]["off"]["writer_minutes_median"], 12.0)
+
+    def test_review_prompt_does_not_carry_the_arm(self):
+        template = (SCRIPTS.parent / "templates" / "review-prompt.md").read_text()
+        self.assertIn("Factory: key=<KEY> round=", template)
+        self.assertNotIn("lessons=", template)
+        self.assertNotIn("Pre-review", template)
 
 
 class LessonsArm(unittest.TestCase):
@@ -188,7 +272,7 @@ class LessonsArm(unittest.TestCase):
             r = self.start(key, arm)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn(f"LESSONS={arm}", r.stdout)
-            self.assertIn(f" lessons={arm} branch=claude/{key.lower()}-fix\n",
+            self.assertIn(f" lessons={arm} forced=yes branch=claude/{key.lower()}-fix\n",
                           (self.state / "arms" / key.lower()).read_text())
             wt = sh("git", "-C", str(self.main), "worktree", "list", "--porcelain").stdout
             path = [l.split(" ", 1)[1] for l in wt.splitlines() if l.endswith(key.lower())][0]
@@ -206,7 +290,7 @@ class LessonsArm(unittest.TestCase):
         r = sh(str(SCRIPTS / "factory-start"), str(self.main), "ENG-4", "claude", "fix", env=env, check=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("setup failed", r.stderr)
-        self.assertIn(" lessons=on branch=claude/eng-4-fix\n", (self.state / "arms" / "eng-4").read_text())
+        self.assertIn(" lessons=on forced=yes branch=claude/eng-4-fix\n", (self.state / "arms" / "eng-4").read_text())
 
     def test_retry_of_the_same_issue_keeps_both_start_records(self):
         env = dict(self.env, FACTORY_SETUP="false", FACTORY_LESSONS="off")
@@ -217,7 +301,21 @@ class LessonsArm(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         lines = (self.state / "arms" / "eng-5").read_text().splitlines()
         self.assertEqual([line.split(" ", 1)[1] for line in lines],
-                         ["lessons=off branch=claude/eng-5-fix", "lessons=on branch=claude/eng-5-fix"])
+                         ["lessons=off forced=yes branch=claude/eng-5-fix", "lessons=on forced=yes branch=claude/eng-5-fix"])
+
+    def test_retry_without_forcing_keeps_the_first_arm(self):
+        r = self.start("ENG-6")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first = r.stdout.strip().splitlines()[-1]
+        for _ in range(4):  # a redraw would differ with probability 1 - 2**-4
+            sh("git", "-C", str(self.main), "worktree", "remove", "--force", f"{self.main}.wt/eng-6", env=self.env)
+            sh("git", "-C", str(self.main), "branch", "-D", "claude/eng-6-fix", env=self.env)
+            r = self.start("ENG-6")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip().splitlines()[-1], first)
+        lines = (self.state / "arms" / "eng-6").read_text().splitlines()
+        self.assertEqual(len(lines), 5)
+        self.assertTrue(all(" forced=no " in line for line in lines))
 
     def test_random_assignment_uses_both_arms(self):
         arms = set()
