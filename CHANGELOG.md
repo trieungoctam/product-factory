@@ -14,9 +14,23 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - `build`: `factory-reviews [days]` reports the first-round review PASS rate per arm with a Wilson 95% interval,
   and findings per change, from agent-run's run logs.
 
+- `build`: `factory-reviews` has an experiment section counted by intention to treat (every key first started
+  in the window with a random arm, reviewed or not), with the share that reached round 1, first-round PASS and
+  the median writer time per arm (`--json --experiment` prints it), plus retries that drew another arm, keys
+  left out as forced, round-1 reviews that mention the lessons (a blinding check), and a warning when
+  `AGENT_RUN_LOG_DAYS` would delete runs before the readout.
+- `build`: `references/lessons-pending.md`, where capture adds lessons while the experiment freezes `lessons.md`.
+
 ### Changed
-- `build`: the review prompt carries a `Factory: key=… round=… lessons=…` line and a Sources block with every
-  source verbatim, so claims are checked against the source rather than a summary.
+- `build`: the review prompt carries a `Factory: key=… round=…` line and a Sources block with every source
+  verbatim, so claims are checked against the source rather than a summary. It never names the change's
+  `lessons` arm: `factory-reviews` reads the arm from the start record, and `factory-start` no longer writes
+  it into the worktree, so the reviewer is blind to it.
+- `build`: `factory-start` records `forced=yes|no` with each start, and a retry of an issue keeps the arm of its
+  first start.
+- `build`: the PR body gets its Pre-review section only after the round-1 verdict, and the worker, not the
+  foreman, runs the lesson checks, so all writer time is in timed `work` runs. A review run that timed out is
+  not a verdict; it is rerun once at the same round.
 
 ### Fixed
 - Codex: every skill's `agents/openai.yaml` `short_description` now fits Codex's 25-64 character limit,

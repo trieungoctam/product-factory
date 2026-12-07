@@ -4,9 +4,10 @@
 # then run the repo's worktree setup: $FACTORY_SETUP if set, else scripts/setup-worktree if
 # executable, else the package.json script `setup:worktree` (pnpm/yarn/npm by lockfile).
 # Assigns the change's `lessons` arm (references/lessons.md, the DYN Teach experiment): on or off at random,
-# unless FACTORY_LESSONS=on|off forces it (FACTORY_LESSONS=off is the kill switch). The arm is written to
-# $FACTORY_STATE_DIR/arms/<key> (one line appended per start) and to the worktree's own git dir (factory-lessons), which a restart of the
-# same issue cannot overwrite.
+# unless FACTORY_LESSONS=on|off forces it (FACTORY_LESSONS=off is the kill switch). A retry of an issue that
+# already has a start record keeps the arm of its first record. Each start appends one line to
+# $FACTORY_STATE_DIR/arms/<key> (start time, arm, forced=yes|no, branch). Nothing in the worktree names the
+# arm: the reviewer works there and must stay blind to it.
 # Prints WORKTREE=, BRANCH= and LESSONS=.
 set -euo pipefail
 . "$(dirname "$0")/factory-lib.sh"
@@ -14,9 +15,14 @@ set -euo pipefail
 main=$(main_checkout "$1"); key=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-\n' '-'); agent=$3; slug=$4
 [[ $agent =~ ^($FACTORY_AGENTS)$ ]] || die "agent must be one of: $FACTORY_AGENTS (set FACTORY_AGENTS to change)"
 [[ $slug =~ ^[a-z0-9-]+$ ]] || die "slug may only contain a-z, 0-9 and '-'"
+arms="$FACTORY_STATE_DIR/arms/$key"
+forced=no
 case "${FACTORY_LESSONS:-}" in
-  on|off) lessons=$FACTORY_LESSONS ;;
-  "") if [ $((RANDOM % 2)) -eq 0 ]; then lessons=on; else lessons=off; fi ;;
+  on|off) lessons=$FACTORY_LESSONS; forced=yes ;;
+  "") lessons=$(grep -Eo 'lessons=(on|off)' "$arms" 2>/dev/null | head -n 1 | cut -d= -f2 || true)
+      if [ -z "$lessons" ]; then
+        if [ $((RANDOM % 2)) -eq 0 ]; then lessons=on; else lessons=off; fi
+      fi ;;
   *) die "FACTORY_LESSONS must be on or off" ;;
 esac
 repo=$(origin_repo "$main"); default=$(default_branch "$repo") || die "cannot read the default branch of $repo"
@@ -28,9 +34,8 @@ git -C "$main" worktree add -q -b "$branch" "$wt" "origin/$default"
 # Record the start before setup, so a change whose setup fails or stalls is still on record.
 mkdir -p "$FACTORY_STATE_DIR/arms"
 # One line per worktree creation, appended: a retry of the same issue keeps the earlier attempts.
-printf 'started=%s lessons=%s branch=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$lessons" "$branch" \
-  >>"$FACTORY_STATE_DIR/arms/$key"
-printf '%s\n' "$lessons" >"$(git -C "$wt" rev-parse --absolute-git-dir)/factory-lessons"
+printf 'started=%s lessons=%s forced=%s branch=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$lessons" "$forced" \
+  "$branch" >>"$arms"
 # A sandboxed worker may not reach pnpm's global store, so pnpm falls back to ./.pnpm-store.
 # Keep it out of git status and commits (repo-local exclude, not committed).
 exclude="$(cd "$main" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/info/exclude"

@@ -8,7 +8,9 @@ its report's Pre-review section; the foreman verifies them and carries them into
 
 Each lesson came from findings that a reviewer of another model family confirmed. The ids in **From** point to
 the seed data in the DYN Teach ticket (Linear project P-DYN-8, document 03 Segments). The file stays at 12
-lessons or fewer: a new lesson merges with an old one or replaces it. False positives never become lessons:
+lessons or fewer: a new lesson merges with an old one or replaces it. While the lessons experiment runs (DYN Teach, 06 Experiment
+plan), this file is frozen so both arms are measured against the same lessons: new lessons wait in
+`lessons-pending.md` and move here after the readout. False positives never become lessons:
 they are fixed in the review prompt instead: its Sources block carries every source verbatim
 (templates/review-prompt.md), so a reviewer never has to judge a claim from a summary.
 

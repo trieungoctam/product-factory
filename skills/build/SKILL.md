@@ -104,13 +104,14 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    It prints the report, `AGENT:` and `LOG:`; record them in the workpad. `auto` falls back to the next
    healthy agent only when a failed run left the worktree unchanged. Run issues in parallel only when their write scopes do not overlap.
 4. **Check the worker.** Do not trust its report: read `git -C <wt> status` and `git -C <wt> diff`, rerun
-   every Validation command. Gaps go back to the worker (one round each). **Pre-review**: the PR body says
-   `Lessons: <arm>` (also in `<wt git dir>/factory-lessons`). With `on`, walk this skill's
-   `references/lessons.md` (absolute path in the worker prompt) before the first review: run the check of every
-   lesson that applies, or verify the worker's Pre-review section, and write one line per lesson
-   (`L<n> done: <evidence>` or `L<n> n/a: <why>`) and the minutes it took into the PR body. With `off`, skip
-   it: that is the control arm, so do not use the lessons there either. When it
-   passes, write the PR body from `templates/pr.md` to a file outside the repo, then:
+   every Validation command. Gaps go back to the worker (one round each). **Pre-review**: the arm is
+   `LESSONS=` (also in `$FACTORY_STATE_DIR/arms/<key>`). With `on`, the worker runs the checks of this skill's
+   `references/lessons.md` (absolute path in the worker prompt) inside its timed `work` run and reports one
+   line per lesson (`L<n> done: <evidence>` or `L<n> n/a: <why>`) and the minutes. Verify them; a missing or
+   wrong check goes back to the worker, never done by you, so all writer time is in the `work` runs. With
+   `off`, skip it: that is the control arm, so do not use the lessons there either. When it passes, write the
+   PR body from `templates/pr.md` to a file outside the repo, **without** the Pre-review section (keep it in
+   the workpad), then:
    ```bash
    $F/factory-ship <wt> "<type>(<scope>): <summary> (ENG-123)" <pr-body.md>
    ```
@@ -118,11 +119,17 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
 5. **Cross-review** (move to Review). A different agent reviews, read-only:
    `$F/agent-run auto read <wt> --effort high --writer <writer> < review.md`, prompt from
    `templates/review-prompt.md`. The reviewer gets the issue and the diff, never the writer's self-assessment.
-   Both arms: the prompt starts with the `Factory: key=… round=… lessons=…` line that `factory-reviews`
-   counts, and its Sources block holds every source **verbatim**, never a summary.
+   Both arms: the prompt starts with the `Factory: key=… round=…` line that `factory-reviews` counts, and
+   its Sources block holds every source **verbatim**, never a summary. The reviewer is blind to the arm: the
+   prompt never names the arm, the lessons, the Pre-review block or the PR body, and points only to the issue,
+   the Sources and the diff (`factory-reviews` reads the arm from the start record, and lists round-1 reviews
+   that mention the lessons or the Pre-review, as a blinding check). Nothing that names the arm is published
+   before the round-1 verdict: after it, add the Pre-review section to the PR body (`factory-ship` again).
+   A review run that timed out or gave no PASS/BLOCK verdict is rerun once at the same round.
    `BLOCK` → back to the worker (max 2 rounds). `PASS` → step 6.
    **Capture**: check each BLOCK finding. Confirmed, in a class no lesson covers: add or merge a one-line
-   lesson in this skill's `references/lessons.md` (12 at most), with the finding as its source. When the
+   lesson in this skill's `references/lessons.md` (12 at most), with the finding as its source. While the
+   lessons experiment runs, `lessons.md` is frozen: add it to `references/lessons-pending.md` instead. When the
    change is in this pack's repo and the file is in its write scope, in this PR; otherwise in a separate PR to
    the pack, linked to the finding. Write `Lessons added: L<n> from <finding>` in that PR's body.
    A false positive (the source backs the claim) is a prompt fix, never a lesson: the same route (this PR
@@ -137,14 +144,20 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    fix issue with top priority. Clean up with `$F/factory-done <wt>`.
 8. **Learn from failures.** The same worker mistake twice: propose a harness fix (lint, test, `AGENTS.md`,
    this skill, a lesson), not only a better prompt. `$F/factory-reviews 14` shows first-round PASS per arm.
-   Where the experiment's events come from: change started = `$FACTORY_STATE_DIR/arms/<key>` (key, arm,
-   branch and start time, written by `factory-start`, kept after the worktree is gone), then the PR body's
-   `Lessons:` line and the review's `Factory:` marker (round 1); review verdict = agent-run's run logs;
+   Where the experiment's events come from: change started = `$FACTORY_STATE_DIR/arms/<key>` (start time,
+   arm, `forced=yes|no` and branch, one line per start, written by `factory-start` and kept after the
+   worktree is gone; a retry keeps the first arm), then the PR body's `Lessons:` line and the review's
+   `Factory:` marker (round 1); review verdict = agent-run's run logs;
    pre-review done = the Pre-review block; lesson added = a `Lessons added: L<n> from <finding>` line in the
    PR body of the change that captured it. Count from the experiment's launch:
-   `$F/factory-reviews --since <date>`. The launch date is the local-time day (agent-run names runs in local
-   time) after the last PR of the lessons build merges (DYN-145: #18), so the build's own reviews, which carry
-   `lessons=off`, are not counted; at launch, check that no build review falls on or after it.
+   `$F/factory-reviews --since <date>`; its experiment section counts by intention to treat (every key first
+   started in the window with a random arm, reviewed or not) and gives writer time per arm. The launch date is
+   the local-time day (agent-run names runs in local time) after the last PR of the lessons build merges
+   (DYN-146), so the build's own changes, started with a forced arm, are not counted; at launch, check that no
+   build review falls on or after it.
+   agent-run deletes run logs after `AGENT_RUN_LOG_DAYS` (default 14), so at launch set it to 120 or more in
+   the environment of every shell that runs agent-run, for as long as the experiment lasts; `factory-reviews`
+   warns when its own value is lower.
 
 ## Worker
 

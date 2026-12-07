@@ -1,7 +1,7 @@
 Review this change as an independent reviewer; you did not write it. Read-only: do not edit files.
 Reply in <language>.
 
-Factory: key=<KEY> round=<1, 2, …> lessons=<on|off>
+Factory: key=<KEY> round=<1, 2, …>
 
 Issue <KEY>: <title>
 Worktree: <path> · Diff: `git diff origin/<default>...HEAD`
