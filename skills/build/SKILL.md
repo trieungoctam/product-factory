@@ -107,8 +107,9 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    every Validation command. Gaps go back to the worker (one round each). **Pre-review**: the PR body says
    `Lessons: <arm>` (also in `<wt git dir>/factory-lessons`). With `on`, walk this skill's
    `references/lessons.md` (absolute path in the worker prompt) before the first review: run the check of every
-   lesson that applies and write one line per lesson (`L<n> done: <evidence>` or `L<n> n/a`) and the minutes
-   it took. With `off`, skip it: that is the control arm, so do not use the lessons there either. When it
+   lesson that applies, or verify the worker's Pre-review section, and write one line per lesson
+   (`L<n> done: <evidence>` or `L<n> n/a: <why>`) and the minutes it took into the PR body. With `off`, skip
+   it: that is the control arm, so do not use the lessons there either. When it
    passes, write the PR body from `templates/pr.md` to a file outside the repo, then:
    ```bash
    $F/factory-ship <wt> "<type>(<scope>): <summary> (ENG-123)" <pr-body.md>
@@ -121,9 +122,11 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    counts, and its Sources block holds every source **verbatim**, never a summary.
    `BLOCK` → back to the worker (max 2 rounds). `PASS` → step 6.
    **Capture**: check each BLOCK finding. Confirmed, in a class no lesson covers: add or merge a one-line
-   lesson in `references/lessons.md` (12 at most), with the finding as its source, in this PR or the next,
-   and write `Lessons added: L<n> from <finding>` in that PR's body.
-   A false positive (the source backs the claim) is a prompt fix, never a lesson.
+   lesson in this skill's `references/lessons.md` (12 at most), with the finding as its source. When the
+   change is in this pack's repo and the file is in its write scope, in this PR; otherwise in a separate PR to
+   the pack, linked to the finding. Write `Lessons added: L<n> from <finding>` in that PR's body.
+   A false positive (the source backs the claim) is a prompt fix, never a lesson: the same route (this PR
+   when the template is in scope, else a linked PR to the pack), with `Prompt fix: <what> from <finding>`.
 6. **Hand to the human.** Wait for CI (`gh pr checks <n> --watch`). Red because of the PR: back to the
    worker. Red before the PR: prove it (same failure on the default branch), open a separate issue, note it
    in the PR. With full Proof of work: `gh pr ready <n>`, move to In Review, update the workpad, comment a
@@ -134,11 +137,14 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    fix issue with top priority. Clean up with `$F/factory-done <wt>`.
 8. **Learn from failures.** The same worker mistake twice: propose a harness fix (lint, test, `AGENTS.md`,
    this skill, a lesson), not only a better prompt. `$F/factory-reviews 14` shows first-round PASS per arm.
-   Where the experiment's events come from, all in the PR body or agent-run's run logs: change started = the
-   PR body's `Lessons:` line and the review's `Factory:` marker (round 1); review verdict = the run logs;
+   Where the experiment's events come from: change started = `$FACTORY_STATE_DIR/arms/<key>` (key, arm,
+   branch and start time, written by `factory-start`, kept after the worktree is gone), then the PR body's
+   `Lessons:` line and the review's `Factory:` marker (round 1); review verdict = agent-run's run logs;
    pre-review done = the Pre-review block; lesson added = a `Lessons added: L<n> from <finding>` line in the
    PR body of the change that captured it. Count from the experiment's launch:
-   `$F/factory-reviews --since <date>`.
+   `$F/factory-reviews --since <date>`. The launch date is the local-time day (agent-run names runs in local
+   time) after the last PR of the lessons build merges (DYN-145: #18), so the build's own reviews, which carry
+   `lessons=off`, are not counted; at launch, check that no build review falls on or after it.
 
 ## Worker
 
@@ -147,12 +153,12 @@ You get one issue in its own worktree. The prompt has Acceptance, Validation and
 2. Reproduce the problem or record current behaviour before changing anything; note command and result.
 3. Follow the plan. Note every deviation and why.
 4. Run **every** Validation command; fix until green. Never delete or loosen a test to get green.
-   With `lessons=on` in the prompt, also run the checks of `references/lessons.md` that apply and put the
-   `L<n> done/n/a` lines in the report.
+   With `lessons=on` in the prompt, also run the checks of the lessons file it names that apply, and write
+   the `L<n> done: <evidence>` / `L<n> n/a: <why>` lines and the minutes in the report's Pre-review section.
 5. **Do not commit, push or open a PR.** Leave changes uncommitted; the foreman ships them.
 6. The final message is the report, with exactly these sections: Result, Files changed, Validation
-   (command → short result), Proposed commit title (Conventional Commits with the issue key), Deviations
-   from plan, Out of scope (for the foreman to file), Uncertain.
+   (command → short result), Pre-review (only with `lessons=on`), Proposed commit title (Conventional
+   Commits with the issue key), Deviations from plan, Out of scope (for the foreman to file), Uncertain.
 Never merge, push to the default branch, force push, use `--no-verify`, or spawn sub-agents.
 Dependency bumps: edit the version specifier and refresh only the lockfile entry; avoid commands that
 re-resolve every transitive dependency.

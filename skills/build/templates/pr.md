@@ -12,7 +12,7 @@ Fixes <KEY>  <!-- a closing word plus the key lets Linear or GitHub close the is
 ## Pre-review
 Lessons: <on|off>  <!-- the arm factory-start printed; with off, write only this line -->
 <!-- with on: one line per lesson of references/lessons.md, before the first review -->
-- L<n> done: <evidence> | L<n> n/a
+- L<n> done: <evidence> | L<n> n/a: <why>
 - Time: <minutes spent on this block>
 Lessons added: <L<n> from <finding>, when the capture step added one; else omit>
 

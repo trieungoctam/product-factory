@@ -6,7 +6,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- `build`: `references/lessons.md`, ten lessons from confirmed cross-model review findings. With the change's
+- `build`: `references/lessons.md`, nine lessons from confirmed cross-model review findings. With the change's
   `lessons` arm on, the writer runs their checks before the first review and records them in the PR body's
   Pre-review block; the foreman turns a confirmed finding in a new class into a lesson.
 - `build`: `factory-start` assigns the `lessons` arm at random and prints `LESSONS=`; `FACTORY_LESSONS=on|off`

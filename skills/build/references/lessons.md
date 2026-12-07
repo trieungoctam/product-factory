@@ -1,8 +1,10 @@
 # Lessons: what cross-model review keeps catching
 
 Read this before sending a change to review when the change's `lessons` arm is `on` (see SKILL.md, Foreman
-step 4). Walk the lessons whose **Applies to** matches the change, run each **Check**, and write the result in
-the PR body's **Pre-review** block: `L<n> done: <evidence>` or `L<n> n/a`.
+step 4). Walk the lessons whose **Applies to** matches the change, run each **Check**, and write one line per
+lesson: `L<n> done: <evidence>` or `L<n> n/a: <why>`, then the minutes the checks took. A worker writes them in
+its report's Pre-review section; the foreman verifies them and carries them into the PR body's Pre-review block.
+"PR description" in a lesson means the worker's report until the PR exists.
 
 Each lesson came from findings that a reviewer of another model family confirmed. The ids in **From** point to
 the seed data in the DYN Teach ticket (Linear project P-DYN-8, document 03 Segments). The file stays at 12
@@ -29,20 +31,25 @@ From: 25 (a missing label only visible in the render).
 
 **L3. Variants show the same content.**
 Applies to: anything with more than one variant (light/dark, desktop/mobile, animated/static).
-Check: list the text and links in each variant and compare; a variant may be shorter, never different.
+Check: list the information (facts, labels, comments, data points) and links in each variant and compare;
+every variant carries all of them. A smaller variant may change layout or wording length, never drop or change
+information.
 From: 22, 23.
 
 **L4. Contrast is measured, not judged.**
 Applies to: text and meaningful marks on a background.
 Check: compute WCAG contrast for each text/background pair (text ≥ 4.5:1, large text and non-text marks such
-as chart levels ≥ 3:1 against their neighbours), and write the lowest value per variant.
+as chart levels ≥ 3:1 against their neighbours), and write the lowest value per variant. Decoration that
+carries no meaning (a card fill against the page) is not checked; say so in the line.
 From: 8, 11, 32.
 
 **L5. Text fits at the real display size.**
 Applies to: images that a page scales down (a GitHub README column is about 830 px wide; a phone about
 360 px), labels near other elements.
 Check: render at the display width; text stays ≥ about 12 px after scaling, nothing touches or overflows its
-box (measure the widest string against its box).
+box. Measure the widest string against its box with real glyph widths: the bounding box of non-background
+pixels in the render, or the font's metrics (for example Pillow's `ImageFont.getbbox`). A character-count
+estimate is not proof: wide glyphs such as W overflow it.
 From: 18, 20, 30, 33.
 
 ## Motion
@@ -58,9 +65,9 @@ From: 9, 10, 14, 15 (first seen; not yet repeated).
 
 **L7. Run on the oldest supported interpreter and on empty input.**
 Applies to: scripts.
-Check: parse or run with the oldest version the project supports (for example
-`uv run --python 3.9 python -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" file.py`), and test the
-empty and edge inputs (no data, zero, one item).
+Check: parse or run with the oldest version the project supports. Look for an interpreter first: a system
+`python3 --version` that already matches, or `uv python find 3.9`; only then `uv run --python 3.9 …`, whose
+first run may download one. Test the empty and edge inputs (no data, zero, one item).
 From: 24, 27.
 
 **L8. Workflows act only where they should, as the documented identity.**
