@@ -105,7 +105,7 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    healthy agent only when a failed run left the worktree unchanged. Run issues in parallel only when their write scopes do not overlap.
 4. **Check the worker.** Do not trust its report: read `git -C <wt> status` and `git -C <wt> diff`, rerun
    every Validation command. Gaps go back to the worker (one round each). **Pre-review**: the PR body says
-   `Lessons: <arm>` (also in `<wt git dir>/factory-lessons`). With `on`, walk this skill's
+   `Lessons: <arm>` (from `LESSONS=`, also in `$FACTORY_STATE_DIR/arms/<key>`). With `on`, walk this skill's
    `references/lessons.md` (absolute path in the worker prompt) before the first review: run the check of every
    lesson that applies, or verify the worker's Pre-review section, and write one line per lesson
    (`L<n> done: <evidence>` or `L<n> n/a: <why>`) and the minutes it took into the PR body. With `off`, skip
@@ -121,7 +121,8 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    Both arms: the prompt starts with the `Factory: key=… round=…` line that `factory-reviews` counts, and
    its Sources block holds every source **verbatim**, never a summary. The reviewer is blind to the arm: the
    prompt never names the arm, the lessons, the Pre-review block or the PR body, and points only to the issue,
-   the Sources and the diff (`factory-reviews` reads the arm from the start record).
+   the Sources and the diff (`factory-reviews` reads the arm from the start record, and lists round-1 reviews
+   that mention the lessons or the Pre-review, as a blinding check).
    `BLOCK` → back to the worker (max 2 rounds). `PASS` → step 6.
    **Capture**: check each BLOCK finding. Confirmed, in a class no lesson covers: add or merge a one-line
    lesson in this skill's `references/lessons.md` (12 at most), with the finding as its source. While the
@@ -151,6 +152,9 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    the local-time day (agent-run names runs in local time) after the last PR of the lessons build merges
    (DYN-146), so the build's own changes, started with a forced arm, are not counted; at launch, check that no
    build review falls on or after it.
+   agent-run deletes run logs after `AGENT_RUN_LOG_DAYS` (default 14), so at launch set it to 120 or more in
+   the environment of every shell that runs agent-run, for as long as the experiment lasts; `factory-reviews`
+   warns when its own value is lower.
 
 ## Worker
 

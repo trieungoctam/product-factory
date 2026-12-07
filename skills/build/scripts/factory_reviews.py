@@ -34,12 +34,14 @@ import math
 import os
 import re
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 RUN_DIR = re.compile(r"^(\d{8}-\d{6})-\d+-(.+?)-(read|edit|work)-(.+)$")
 MARKER = re.compile(r"^Factory:\s*key=(\S+)\s+round=(\d+)(?:\s+lessons=(on|off))?\b", re.M)
 VERDICT = re.compile(r"^\W*(PASS|BLOCK)\b")
+# A review that names the arm or the writer's lessons may have seen them (PR body, worker report): a blinding check.
+ARM_WORDS = re.compile(r"pre-review|lessons\.md|lessons=|\blessons arm\b|\bL\d+ (?:done|n/a)\b", re.I)
 # A list item, or an unbulleted `path:line — problem — fix` line: the path has a letter in any script
 # (Dockerfile:7 and 中文.脚本:7 count, a time such as 12:30 does not) and the line has two dash separators
 # (em or en dash; a hyphen is arithmetic or a range, not a separator).
@@ -81,31 +83,48 @@ def parse_record(line):
     return dict(tok.split("=", 1) for tok in line.split() if "=" in tok)
 
 
+def parse_records(text):
+    """Start records in file order. A record is one line (`started=… lessons=… forced=… branch=…`); the first
+    format wrote one field per line, so lines that are not a whole record are merged until they are."""
+    records, partial = [], {}
+    for line in text.splitlines():
+        fields = parse_record(line)
+        if not fields:
+            continue
+        if "started" in fields and "lessons" in fields:
+            if partial:
+                records.append(partial)
+                partial = {}
+            records.append(fields)
+            continue
+        partial.update(fields)
+        if "started" in partial and "lessons" in partial:
+            records.append(partial)
+            partial = {}
+    if partial:
+        records.append(partial)
+    return records
+
+
 def load_arms(state):
-    """key -> start records in file order. A file with no `started=` line holding an arm (the first format,
-    one field per line) is read as one record."""
+    """key -> start records in file order."""
     arms = {}
     d = state / "arms"
     for f in sorted(d.iterdir()) if d.is_dir() else []:
-        if not f.is_file():
-            continue
-        lines = [l for l in f.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
-        records = [parse_record(l) for l in lines if "started=" in l and "lessons=" in l]
-        if not records and lines:
-            merged = {}
-            for l in lines:
-                merged.update(parse_record(l))
-            records = [merged]
-        if records:
-            arms[f.name] = records
+        if f.is_file():
+            records = parse_records(f.read_text(encoding="utf-8", errors="replace"))
+            if records:
+                arms[f.name] = records
     return arms
 
 
 def started_at(record):
+    """The start time in local time (factory-start writes UTC; run names and --since are local)."""
     try:
-        return datetime.strptime(record.get("started", ""), "%Y-%m-%dT%H:%M:%SZ")
+        utc = datetime.strptime(record.get("started", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
         return None
+    return utc.astimezone().replace(tzinfo=None)
 
 
 def read_answer(d, agent):
@@ -146,10 +165,10 @@ def legacy_change(prompt):
 
 
 def run_minutes(d, when):
-    """Wall time of a run: from the time in its name to the last write in its folder."""
-    last = max((f.stat().st_mtime for f in d.iterdir() if f.is_file()), default=None)
-    if last is None:
-        return 0.0
+    """Wall time of a run: from the time in its name to the last change in its folder. agent-run deletes the
+    run's stdin.txt after the agent exits, which updates the folder's own mtime, so a run that failed without
+    writing anything still ends at its exit."""
+    last = max([d.stat().st_mtime] + [f.stat().st_mtime for f in d.iterdir() if f.is_file()])
     return max(0.0, (datetime.fromtimestamp(last) - when).total_seconds() / 60)
 
 
@@ -189,9 +208,10 @@ def load(root, since):
             key, rnd, arm = None, 1, "unknown"
             change = f"legacy:{m.group(4)}:{legacy_change(prompt)}"
         items = findings(answer) if v == "BLOCK" else []
+        mentions_arm = bool(ARM_WORDS.search(answer))
         reviews.append({"run": d.name, "when": when.isoformat(), "reviewer": m.group(2), "verdict": v,
                         "change": change, "key": key, "round": rnd, "arm": arm,
-                        "findings": [classify(i) for i in items]})
+                        "findings": [classify(i) for i in items], "mentions_arm": mentions_arm})
     return reviews
 
 
@@ -229,9 +249,13 @@ def summarise(reviews, arms=None):
         if records and records[0].get("lessons") in ("on", "off"):
             arm = records[0]["lessons"]
         out.append({"change": c["change"], "key": c["key"], "arm": arm if complete else "incomplete",
+                    "round1_mentions_arm": bool(complete and first["mentions_arm"]),
                     "rounds": len(c["reviews"]), "first_round": first["verdict"] if complete else None,
                     "first_run": first["run"], "findings": sum(classes.values()), "classes": classes})
     return sorted(out, key=lambda c: c["first_run"])
+
+
+LOG_DAYS_NEEDED = 120  # 13 weeks of enrollment plus 14 days to the readout, with margin
 
 
 def median(xs):
@@ -245,8 +269,8 @@ def median(xs):
 def experiment(changes, arms, work, since):
     """Intention to treat over the keys first started in the window (06 Experiment plan)."""
     first_change = {}
-    for c in changes:  # in time order: the key's first change decides
-        if c["key"]:
+    for c in changes:  # in time order: the key's first change with a round-1 verdict decides
+        if c["key"] and c["first_round"]:
             first_change.setdefault(norm_key(c["key"]), c)
     keys, excluded, deviations = [], [], []
     for key, records in sorted(arms.items()):
@@ -263,6 +287,7 @@ def experiment(changes, arms, work, since):
         reached = bool(c and c["first_round"])
         keys.append({"key": key, "arm": arm, "reached_round1": reached,
                      "first_round": c["first_round"] if reached else None,
+                     "round1_mentions_arm": bool(reached and c["round1_mentions_arm"]),
                      "writer_minutes": round(work.get(key, 0.0), 1)})
     arms_out = {}
     for arm in ("on", "off"):
@@ -273,7 +298,16 @@ def experiment(changes, arms, work, since):
         arms_out[arm] = {"eligible": n, "reached_round1": sum(g["reached_round1"] for g in group), "pass": k,
                          "ci95": [round(lo, 4), round(hi, 4)], "writer_minutes_median": minutes}
     return {"since": since.strftime("%Y-%m-%d"), "arms": arms_out, "keys": keys, "excluded": excluded,
-            "deviations": deviations}
+            "deviations": deviations, "mentions_arm": [k["key"] for k in keys if k["round1_mentions_arm"]],
+            "log_days": log_days()}
+
+
+def log_days():
+    """agent-run deletes run logs older than AGENT_RUN_LOG_DAYS (default 14)."""
+    try:
+        return int(os.environ.get("AGENT_RUN_LOG_DAYS", "14"))
+    except ValueError:
+        return 14
 
 
 def experiment_table(exp):
@@ -289,6 +323,12 @@ def experiment_table(exp):
     if exp["deviations"]:
         lines += ["", "Deviations (a retry with another arm; counted in the first arm): "
                   + ", ".join(f"{d['key']} {'/'.join(map(str, d['arms']))}" for d in exp["deviations"])]
+    if exp["mentions_arm"]:
+        lines += ["", "Round-1 reviews that mention the lessons or the Pre-review (check blinding): "
+                  + ", ".join(exp["mentions_arm"])]
+    if exp["log_days"] < LOG_DAYS_NEEDED:
+        lines += ["", f"Warning: AGENT_RUN_LOG_DAYS is {exp['log_days']} here; agent-run deletes older runs, so set it "
+                  f"to {LOG_DAYS_NEEDED} or more wherever agent-run runs, for as long as the experiment lasts."]
     if exp["excluded"]:
         lines += ["", "Not eligible (forced arm or no forced field): "
                   + ", ".join(f"{e['key']} ({e['why']})" for e in exp["excluded"])]
@@ -334,6 +374,8 @@ def main(argv=None):
     ap.add_argument("--runs", help="agent-run runs directory")
     ap.add_argument("--state", help="factory state directory (holds arms/)")
     ap.add_argument("--json", action="store_true", help="print the changes as JSON")
+    ap.add_argument("--experiment", action="store_true",
+                    help="with --json: print the experiment section (intention to treat) instead of the changes")
     ap.add_argument("--now", help=argparse.SUPPRESS)  # tests: fixed clock, YYYYMMDD-HHMMSS
     a = ap.parse_args(argv)
     now = datetime.strptime(a.now, "%Y%m%d-%H%M%S") if a.now else datetime.now()
@@ -345,7 +387,7 @@ def main(argv=None):
     exp = experiment(changes, arms, load_work(root, since), since)
     window = f"since {a.since}" if a.since else f"last {a.days} days"
     if a.json:
-        print(json.dumps({"changes": changes, "experiment": exp}, indent=2))
+        print(json.dumps(exp if a.experiment else changes, indent=2))
     else:
         print(table(changes, window) + "\n\n" + experiment_table(exp))
     return 0

@@ -16,13 +16,16 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - `build`: `factory-reviews` has an experiment section counted by intention to treat (every key first started
   in the window with a random arm, reviewed or not), with the share that reached round 1, first-round PASS and
-  the median writer time per arm, plus retries that drew another arm and keys left out as forced.
+  the median writer time per arm (`--json --experiment` prints it), plus retries that drew another arm, keys
+  left out as forced, round-1 reviews that mention the lessons (a blinding check), and a warning when
+  `AGENT_RUN_LOG_DAYS` would delete runs before the readout.
 - `build`: `references/lessons-pending.md`, where capture adds lessons while the experiment freezes `lessons.md`.
 
 ### Changed
 - `build`: the review prompt carries a `Factory: key=… round=…` line and a Sources block with every source
   verbatim, so claims are checked against the source rather than a summary. It never names the change's
-  `lessons` arm: `factory-reviews` reads the arm from the start record, so the reviewer is blind to it.
+  `lessons` arm: `factory-reviews` reads the arm from the start record, and `factory-start` no longer writes
+  it into the worktree, so the reviewer is blind to it.
 - `build`: `factory-start` records `forced=yes|no` with each start, and a retry of an issue keeps the arm of its
   first start.
 

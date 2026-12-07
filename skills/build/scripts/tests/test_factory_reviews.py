@@ -44,15 +44,15 @@ class FactoryReviews(unittest.TestCase):
             (d / "last.md").write_text(answer)
         return d
 
-    def cli(self, *args, now=NOW):
+    def cli(self, *args, now=NOW, **env):
         return sh(str(SCRIPTS / "factory-reviews"), *args, "--runs", str(self.runs), "--state", str(self.state),
-                  "--now", now)
+                  "--now", now, env={**os.environ, "AGENT_RUN_LOG_DAYS": "120", **env})
 
-    def full(self, *args, now=NOW):
+    def report(self, *args, now=NOW):
         return json.loads(self.cli(*args, "--json", now=now).stdout)
 
-    def report(self, *args):
-        return self.full(*args)["changes"]
+    def exp(self, since="2026-12-07", **env):
+        return json.loads(self.cli("--since", since, "--json", "--experiment", now="20261208-000000", **env).stdout)
 
     def record(self, key, *lines):
         d = self.state / "arms"
@@ -132,8 +132,8 @@ class FactoryReviews(unittest.TestCase):
     def test_since_counts_from_the_launch_date(self):
         self.run_dir("20261206-100000", "Factory: key=ENG-1 round=1 lessons=off\n", "PASS")
         self.run_dir("20261207-100000", "Factory: key=ENG-2 round=1 lessons=on\n", "PASS")
-        changes = self.full("--since", "2026-12-07", now="20261208-000000")["changes"]
-        self.assertEqual([c["key"] for c in changes], ["ENG-2"])
+        changes = self.report("--since", "2026-12-07", now="20261208-000000")
+        self.assertEqual([c["key"] for c in changes], ["ENG-2"])  # --json stays a list of changes
 
     def test_legacy_runs_group_by_worktree_and_change_sentence(self):
         a = "You review.\n\nChange: redesign of the README. Acceptance: 1. renders.\n"
@@ -190,7 +190,7 @@ class FactoryReviews(unittest.TestCase):
         self.run_dir("20261207-120000", m.format(k="ENG-3", r=2), "PASS")
         self.run_dir("20261207-130000", m.format(k="ENG-3", r=1), "PASS")  # rework: a later change
         self.run_dir("20261207-140000", m.format(k="ENG-4", r=1), "PASS")
-        exp = self.full("--since", "2026-12-07", now="20261208-000000")["experiment"]
+        exp = self.exp()
         self.assertEqual({k["key"]: (k["arm"], k["first_round"]) for k in exp["keys"]},
                          {"eng-1": ("on", "PASS"), "eng-2": ("on", None), "eng-3": ("off", "BLOCK")})
         self.assertEqual(exp["arms"]["on"]["eligible"], 2)
@@ -219,11 +219,57 @@ class FactoryReviews(unittest.TestCase):
         work("20261207-100000", "eng-2", 30)
         work("20261207-100000", "eng-3", 12)
         work("20261207-100000", "other", 99)  # not a key of the experiment
-        exp = self.full("--since", "2026-12-07", now="20261208-000000")["experiment"]
+        exp = self.exp()
         self.assertEqual({k["key"]: k["writer_minutes"] for k in exp["keys"]},
                          {"eng-1": 15.0, "eng-2": 30.0, "eng-3": 12.0})
         self.assertEqual(exp["arms"]["on"]["writer_minutes_median"], 22.5)
         self.assertEqual(exp["arms"]["off"]["writer_minutes_median"], 12.0)
+
+    def test_appended_start_after_a_first_format_record_keeps_the_first_arm(self):
+        text = ("lessons=on\nbranch=claude/eng-1-x\nstarted=2026-12-07T01:00:00Z\n"
+                "started=2026-12-07T05:00:00Z lessons=off forced=no branch=claude/eng-1-x\n")
+        self.assertEqual([r["lessons"] for r in fr.parse_records(text)], ["on", "off"])
+        self.record("eng-1", *text.splitlines())
+        self.run_dir("20261207-100000", "Factory: key=ENG-1 round=1\n", "PASS")
+        self.assertEqual(self.report("1", now="20261208-000000")[0]["arm"], "on")
+        exp = self.exp()
+        self.assertEqual(exp["keys"], [])  # its first record has no forced field: not eligible
+        self.assertEqual(exp["excluded"], [{"key": "eng-1", "why": "forced=missing"}])
+
+    def test_launch_day_is_local_time(self):
+        # Ho Chi Minh City is UTC+7: 18:00Z on the 6th is 01:00 on the 7th, 16:59:59Z is 23:59:59 on the 6th.
+        self.record("eng-1", "started=2026-12-06T18:00:00Z lessons=on forced=no branch=b")
+        self.record("eng-2", "started=2026-12-06T16:59:59Z lessons=on forced=no branch=b")
+        exp = self.exp(TZ="Asia/Ho_Chi_Minh")
+        self.assertEqual([k["key"] for k in exp["keys"]], ["eng-1"])
+
+    def test_first_valid_round_one_decides_after_an_incomplete_group(self):
+        self.record("eng-1", "started=2026-12-07T01:00:00Z lessons=on forced=no branch=b")
+        self.run_dir("20261207-100000", "Factory: key=ENG-1 round=2\n", "BLOCK\n- a")  # no round 1 on disk
+        self.run_dir("20261207-110000", "Factory: key=ENG-1 round=1\n", "PASS")
+        exp = self.exp()
+        self.assertEqual((exp["keys"][0]["reached_round1"], exp["keys"][0]["first_round"]), (True, "PASS"))
+
+    def test_silent_run_ends_when_its_folder_last_changed(self):
+        self.record("eng-1", "started=2026-12-07T01:00:00Z lessons=off forced=no branch=b")
+        d = self.run_dir("20261207-100000", "do it", None, agent="claude", mode="work", wt="eng-1")
+        start = datetime.strptime("20261207-100000", "%Y%m%d-%H%M%S").timestamp()
+        for f in d.iterdir():
+            os.utime(f, (start, start))
+        os.utime(d, (start + 20 * 60, start + 20 * 60))  # agent-run removed stdin.txt at exit
+        self.assertEqual(self.exp()["keys"][0]["writer_minutes"], 20.0)
+
+    def test_round_one_that_mentions_the_lessons_is_flagged(self):
+        self.record("eng-1", "started=2026-12-07T01:00:00Z lessons=on forced=no branch=b")
+        self.record("eng-2", "started=2026-12-07T01:00:00Z lessons=off forced=no branch=b")
+        self.run_dir("20261207-100000", "Factory: key=ENG-1 round=1\n", "PASS\nThe Pre-review shows L2 done.")
+        self.run_dir("20261207-110000", "Factory: key=ENG-2 round=1\n", "PASS\nTests cover the empty input.")
+        self.assertEqual(self.exp()["mentions_arm"], ["eng-1"])
+
+    def test_warns_when_agent_run_would_delete_the_logs(self):
+        out = self.cli("--since", "2026-12-07", now="20261208-000000", AGENT_RUN_LOG_DAYS="14").stdout
+        self.assertIn("Warning: AGENT_RUN_LOG_DAYS is 14 here", out)
+        self.assertNotIn("Warning:", self.cli("--since", "2026-12-07", now="20261208-000000").stdout)
 
     def test_review_prompt_does_not_carry_the_arm(self):
         template = (SCRIPTS.parent / "templates" / "review-prompt.md").read_text()
@@ -277,7 +323,7 @@ class LessonsArm(unittest.TestCase):
             wt = sh("git", "-C", str(self.main), "worktree", "list", "--porcelain").stdout
             path = [l.split(" ", 1)[1] for l in wt.splitlines() if l.endswith(key.lower())][0]
             gitdir = sh("git", "-C", path, "rev-parse", "--absolute-git-dir").stdout.strip()
-            self.assertEqual(Path(gitdir, "factory-lessons").read_text(), f"{arm}\n")
+            self.assertFalse(Path(gitdir, "factory-lessons").exists())  # nothing in the worktree names the arm
 
     def test_bad_value_refused_before_any_worktree(self):
         r = self.start("ENG-3", "maybe")

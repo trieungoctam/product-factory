@@ -6,8 +6,8 @@
 # Assigns the change's `lessons` arm (references/lessons.md, the DYN Teach experiment): on or off at random,
 # unless FACTORY_LESSONS=on|off forces it (FACTORY_LESSONS=off is the kill switch). A retry of an issue that
 # already has a start record keeps the arm of its first record. Each start appends one line to
-# $FACTORY_STATE_DIR/arms/<key> (start time, arm, forced=yes|no, branch) and writes the arm to the worktree's
-# own git dir (factory-lessons).
+# $FACTORY_STATE_DIR/arms/<key> (start time, arm, forced=yes|no, branch). Nothing in the worktree names the
+# arm: the reviewer works there and must stay blind to it.
 # Prints WORKTREE=, BRANCH= and LESSONS=.
 set -euo pipefail
 . "$(dirname "$0")/factory-lib.sh"
@@ -36,7 +36,6 @@ mkdir -p "$FACTORY_STATE_DIR/arms"
 # One line per worktree creation, appended: a retry of the same issue keeps the earlier attempts.
 printf 'started=%s lessons=%s forced=%s branch=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$lessons" "$forced" \
   "$branch" >>"$arms"
-printf '%s\n' "$lessons" >"$(git -C "$wt" rev-parse --absolute-git-dir)/factory-lessons"
 # A sandboxed worker may not reach pnpm's global store, so pnpm falls back to ./.pnpm-store.
 # Keep it out of git status and commits (repo-local exclude, not committed).
 exclude="$(cd "$main" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/info/exclude"
