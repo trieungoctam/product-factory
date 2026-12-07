@@ -28,6 +28,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   it into the worktree, so the reviewer is blind to it.
 - `build`: `factory-start` records `forced=yes|no` with each start, and a retry of an issue keeps the arm of its
   first start.
+- `build`: the PR body gets its Pre-review section only after the round-1 verdict, and the worker, not the
+  foreman, runs the lesson checks, so all writer time is in timed `work` runs. A review run that timed out is
+  not a verdict; it is rerun once at the same round.
 
 ### Fixed
 - Codex: every skill's `agents/openai.yaml` `short_description` now fits Codex's 25-64 character limit,

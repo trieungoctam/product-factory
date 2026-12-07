@@ -5,7 +5,7 @@ factory-reviews [days=7] [--since YYYY-MM-DD] [--runs DIR] [--state DIR] [--json
 First-round cross-model review PASS rate, per `lessons` arm, from agent-run's run logs (standard library only).
 
 A review run is an agent-run `read` run whose answer starts with PASS or BLOCK, after any headings, blank
-lines or bold. The answer is last.md, or stdout.txt for agents other than Codex (as agent-run reads it).
+lines or bold, and that did not time out. The answer is last.md, or stdout.txt for agents other than Codex (as agent-run reads it).
 Runs are grouped into changes, in time order:
 - with the marker line the review prompt carries (templates/review-prompt.md), `Factory: key=<KEY> round=<n>`
   (older prompts also carried `lessons=<on|off>`): a round 1 starts a new change for that key (a reworked
@@ -41,7 +41,9 @@ RUN_DIR = re.compile(r"^(\d{8}-\d{6})-\d+-(.+?)-(read|edit|work)-(.+)$")
 MARKER = re.compile(r"^Factory:\s*key=(\S+)\s+round=(\d+)(?:\s+lessons=(on|off))?\b", re.M)
 VERDICT = re.compile(r"^\W*(PASS|BLOCK)\b")
 # A review that names the arm or the writer's lessons may have seen them (PR body, worker report): a blinding check.
-ARM_WORDS = re.compile(r"pre-review|lessons\.md|lessons=|\blessons arm\b|\bL\d+ (?:done|n/a)\b", re.I)
+ARM_WORDS = re.compile(r"pre-review|lessons\.md|lessons\s*[=:]\s*(?:on|off)\b|\blessons arm\b|\bL\d+ (?:done|n/a)\b",
+                       re.I)
+TIMED_OUT = re.compile(r"^timed out after \d+s$", re.M)  # agent-run appends this to stderr.txt on a timeout
 # A list item, or an unbulleted `path:line — problem — fix` line: the path has a letter in any script
 # (Dockerfile:7 and 中文.脚本:7 count, a time such as 12:30 does not) and the line has two dash separators
 # (em or en dash; a hyphen is arithmetic or a range, not a separator).
@@ -198,6 +200,9 @@ def load(root, since):
         v = verdict(answer)
         if not v:
             continue  # not a review (a question, or no answer)
+        err = d / "stderr.txt"
+        if err.is_file() and TIMED_OUT.search(err.read_text(encoding="utf-8", errors="replace")):
+            continue  # agent-run treats a timed-out run as failed, whatever it printed: rerun it
         prompt_file = d / "prompt.md"
         prompt = prompt_file.read_text(encoding="utf-8", errors="replace") if prompt_file.is_file() else ""
         mk = MARKER.search(prompt)

@@ -104,13 +104,14 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    It prints the report, `AGENT:` and `LOG:`; record them in the workpad. `auto` falls back to the next
    healthy agent only when a failed run left the worktree unchanged. Run issues in parallel only when their write scopes do not overlap.
 4. **Check the worker.** Do not trust its report: read `git -C <wt> status` and `git -C <wt> diff`, rerun
-   every Validation command. Gaps go back to the worker (one round each). **Pre-review**: the PR body says
-   `Lessons: <arm>` (from `LESSONS=`, also in `$FACTORY_STATE_DIR/arms/<key>`). With `on`, walk this skill's
-   `references/lessons.md` (absolute path in the worker prompt) before the first review: run the check of every
-   lesson that applies, or verify the worker's Pre-review section, and write one line per lesson
-   (`L<n> done: <evidence>` or `L<n> n/a: <why>`) and the minutes it took into the PR body. With `off`, skip
-   it: that is the control arm, so do not use the lessons there either. When it
-   passes, write the PR body from `templates/pr.md` to a file outside the repo, then:
+   every Validation command. Gaps go back to the worker (one round each). **Pre-review**: the arm is
+   `LESSONS=` (also in `$FACTORY_STATE_DIR/arms/<key>`). With `on`, the worker runs the checks of this skill's
+   `references/lessons.md` (absolute path in the worker prompt) inside its timed `work` run and reports one
+   line per lesson (`L<n> done: <evidence>` or `L<n> n/a: <why>`) and the minutes. Verify them; a missing or
+   wrong check goes back to the worker, never done by you, so all writer time is in the `work` runs. With
+   `off`, skip it: that is the control arm, so do not use the lessons there either. When it passes, write the
+   PR body from `templates/pr.md` to a file outside the repo, **without** the Pre-review section (keep it in
+   the workpad), then:
    ```bash
    $F/factory-ship <wt> "<type>(<scope>): <summary> (ENG-123)" <pr-body.md>
    ```
@@ -122,7 +123,9 @@ agent work. New agents go in `~/.config/agent-run/agents.json`.
    its Sources block holds every source **verbatim**, never a summary. The reviewer is blind to the arm: the
    prompt never names the arm, the lessons, the Pre-review block or the PR body, and points only to the issue,
    the Sources and the diff (`factory-reviews` reads the arm from the start record, and lists round-1 reviews
-   that mention the lessons or the Pre-review, as a blinding check).
+   that mention the lessons or the Pre-review, as a blinding check). Nothing that names the arm is published
+   before the round-1 verdict: after it, add the Pre-review section to the PR body (`factory-ship` again).
+   A review run that timed out or gave no PASS/BLOCK verdict is rerun once at the same round.
    `BLOCK` → back to the worker (max 2 rounds). `PASS` → step 6.
    **Capture**: check each BLOCK finding. Confirmed, in a class no lesson covers: add or merge a one-line
    lesson in this skill's `references/lessons.md` (12 at most), with the finding as its source. While the

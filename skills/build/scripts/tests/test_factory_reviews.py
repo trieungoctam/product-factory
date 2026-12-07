@@ -213,6 +213,7 @@ class FactoryReviews(unittest.TestCase):
             t = datetime.strptime(when, "%Y%m%d-%H%M%S").timestamp() + minutes * 60
             for f in d.iterdir():
                 os.utime(f, (t, t))
+            os.utime(d, (t, t))  # the folder too: its mtime is when agent-run finished
 
         work("20261207-100000", "eng-1", 10)
         work("20261207-120000", "eng-1", 5)   # a second round of the same worker
@@ -264,6 +265,18 @@ class FactoryReviews(unittest.TestCase):
         self.record("eng-2", "started=2026-12-07T01:00:00Z lessons=off forced=no branch=b")
         self.run_dir("20261207-100000", "Factory: key=ENG-1 round=1\n", "PASS\nThe Pre-review shows L2 done.")
         self.run_dir("20261207-110000", "Factory: key=ENG-2 round=1\n", "PASS\nTests cover the empty input.")
+        self.assertEqual(self.exp()["mentions_arm"], ["eng-1"])
+
+    def test_timed_out_review_is_not_a_verdict(self):
+        self.record("eng-1", "started=2026-12-07T01:00:00Z lessons=off forced=no branch=b")
+        d = self.run_dir("20261207-100000", "Factory: key=ENG-1 round=1\n", "PASS")
+        (d / "stderr.txt").write_text("partial\ntimed out after 1800s")
+        self.run_dir("20261207-110000", "Factory: key=ENG-1 round=1\n", "BLOCK\n- a")  # the rerun
+        self.assertEqual(self.exp()["keys"][0]["first_round"], "BLOCK")
+
+    def test_lessons_line_in_an_answer_is_flagged(self):
+        self.record("eng-1", "started=2026-12-07T01:00:00Z lessons=off forced=no branch=b")
+        self.run_dir("20261207-100000", "Factory: key=ENG-1 round=1\n", "PASS\nThe PR says Lessons: off.")
         self.assertEqual(self.exp()["mentions_arm"], ["eng-1"])
 
     def test_warns_when_agent_run_would_delete_the_logs(self):
